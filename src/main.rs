@@ -1,0 +1,134 @@
+// Part of Tux Clicker, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
+//! Starts the window, or hands a wish to the one that is open.
+
+#[macro_use]
+mod words;
+
+mod access;
+mod backlog;
+mod base;
+mod bus;
+mod carry;
+mod clicks;
+mod codes;
+mod control;
+mod desk;
+mod ei;
+mod hotkey;
+mod image;
+mod instance;
+mod kde;
+mod keyboards;
+mod logs;
+mod menu_entry;
+mod portal;
+mod renew;
+mod settings;
+mod sounds;
+mod system;
+mod uinput;
+mod ui;
+mod updates;
+mod wire;
+mod wlr;
+mod x11;
+
+/// When this file was built. It tells one file of the app from another, and is never shown.
+pub const BUILD: &str = match option_env!("SOURCE_DATE_EPOCH") {
+    Some(time) => time,
+    None => "unknown",
+};
+
+/// Such as 1.0: Cargo wants a third number, which is only shown when it isn't 0.
+pub const VERSION: &str = {
+    let whole = env!("CARGO_PKG_VERSION");
+    match whole.as_bytes() {
+        [short @ .., b'.', b'0'] => match std::str::from_utf8(short) {
+            Ok(short) => short,
+            Err(_) => whole,
+        },
+        _ => whole,
+    }
+};
+
+/// The app with its version, for whoever helps. One that begins with 0 is a pre-release.
+pub fn title() -> String {
+    format!("Tux Clicker {VERSION}{}", if is_early() { " (pre-release)" } else { "" })
+}
+
+pub fn is_early() -> bool {
+    VERSION.starts_with("0.")
+}
+
+fn usage() -> String {
+    let rows = |all: &[(&str, &str)]| all.iter().map(|(option, words)| format!("  {option:<12}{words}\n")).collect::<String>();
+    format!(
+        "{}\n\n{}\n\n{}\n{}\n{}",
+        tr!("Tux Clicker: an auto clicker for Linux desktops, on X11 and Wayland."),
+        tr!("Start it without options to open the window. While it is open, these do something with it:"),
+        rows(&[("--toggle", tr!("start the clicks, or stop them")), ("--start", tr!("start them")), ("--stop", tr!("stop them"))]),
+        tr!("These need no window:"),
+        rows(&[("--check", tr!("say what was found on this system: the desktop, and the ways to click")), ("--version", tr!("show the version")), ("--help", tr!("show this text"))]).trim_end()
+    )
+}
+
+fn main() {
+    std::process::exit(run());
+}
+
+fn run() -> i32 {
+    let options: Vec<String> = std::env::args_os().skip(1).map(|o| o.to_string_lossy().into_owned()).collect();
+    if let Some(end) = image::option(&options) {
+        return end;
+    }
+    words::choose(base::hold(&settings::Kept::open("look")).get("language"));
+    match options.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => window(),
+        ["--help" | "-h"] => {
+            print_out!("{}", usage());
+            0
+        }
+        ["--version"] => {
+            print_out!("{}", title());
+            0
+        }
+        ["--check"] => {
+            print_out!("{}\n{}", title(), system::System::detect().about);
+            0
+        }
+        [wish @ ("--toggle" | "--start" | "--stop")] => {
+            if instance::call_first(&wish[2..]) {
+                return 0;
+            }
+            print_error!("{}", tr!("The window of Tux Clicker isn't open. Open it first."));
+            1
+        }
+        _ => {
+            print_error!("{}\n\n{}", tr!("Unknown option: {option}", option = options.join(" ")), usage());
+            2
+        }
+    }
+}
+
+fn window() -> i32 {
+    let Some(only) = instance::Only::first().or_else(instance::Only::replace) else {
+        if instance::call_first("show") {
+            print_out!("{}", tr!("Tux Clicker is already open. Its window comes to the front."));
+            return 0;
+        }
+        print_error!("{}", tr!("Tux Clicker is already open, but its window doesn't answer."));
+        return 1;
+    };
+    logs::begin();
+    match ui::main(&only) {
+        Ok(()) => {
+            logs::note("It was closed");
+            0
+        }
+        Err(e) => {
+            logs::note(&format!("The window can't be opened: {}", e.clone().words().english()));
+            print_error!("{}", tr!("Tux Clicker can't open its window: {e}", e = e));
+            1
+        }
+    }
+}
