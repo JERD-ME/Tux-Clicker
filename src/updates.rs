@@ -39,7 +39,7 @@ const CERTIFICATES: [&str; 6] = [
 const ANSWER: Duration = Duration::from_secs(15);
 const DOWNLOAD: Duration = Duration::from_secs(900);
 
-type Number = [u32; 3];
+pub type Number = [u32; 3];
 
 /// What GitHub said.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,18 +87,29 @@ impl Release {
     }
 }
 
-/// The three numbers of a version such as v1.2, 1.2.0 or 1.2-beta.
-fn number(name: &str) -> Option<Number> {
+/// The three numbers of a version such as v1.2, 1.2.0 or 1.2-beta. 1.01 is 1.0.1, so it is older than 1.1.
+pub fn number(name: &str) -> Option<Number> {
     let name = name.trim().trim_start_matches(['v', 'V']);
     let digits = name.split(|c: char| !c.is_ascii_digit() && c != '.').next()?;
-    let mut parts = digits.split('.').map(|part| part.parse().ok());
-    let all = [parts.next()??, parts.next().unwrap_or(Some(0))?, parts.next().unwrap_or(Some(0))?];
-    parts.next().is_none().then_some(all)
+    let parts: Vec<&str> = digits.split('.').collect();
+    let all = match parts[..] {
+        [a] => [a, "0", "0"],
+        [a, b] if b.len() == 2 && b.starts_with('0') => [a, "0", b],
+        [a, b] => [a, b, "0"],
+        [a, b, c] => [a, b, c],
+        _ => return None,
+    };
+    let [a, b, c] = all.map(|part| part.parse().ok());
+    Some([a?, b?, c?])
 }
 
+/// As main.rs shows the own one.
 fn written(number: Number) -> String {
-    let [a, b, c] = number;
-    if c == 0 { format!("{a}.{b}") } else { format!("{a}.{b}.{c}") }
+    match number {
+        [a, b, 0] => format!("{a}.{b}"),
+        [a, 0, c @ 1..=9] => format!("{a}.0{c}"),
+        [a, b, c] => format!("{a}.{b}.{c}"),
+    }
 }
 
 /// The AppImage for a processor such as x86_64 or aarch64. GitHub changes some letters of a name, and a browser adds a number to a second copy.
@@ -280,9 +291,12 @@ mod tests {
     #[test]
     fn versions_are_compared_as_numbers() {
         assert_eq!(["v0.50", "0.50.0", "0.51-beta.2", "V1", "1.2.3", "preview", "1.2.3.4", ""].map(number), [Some([0, 50, 0]), Some([0, 50, 0]), Some([0, 51, 0]), Some([1, 0, 0]), Some([1, 2, 3]), None, None, None]);
+        assert_eq!(["1.01", "1.0.1", "v1.09", "1.00", "1.10", "1.0.10"].map(number), [[1, 0, 1], [1, 0, 1], [1, 0, 9], [1, 0, 0], [1, 10, 0], [1, 0, 10]].map(Some));
+        assert!(["1.0", "1.01", "1.02", "1.0.10", "1.1", "1.1.1", "1.2", "1.10", "2.0"].is_sorted_by_key(|name| number(name)));
         assert!(number("0.100") > number("0.51") && number("1.0") > number("0.100"));
-        assert_eq!([[0, 50, 0], [0, 50, 1]].map(written), ["0.50", "0.50.1"]);
-        assert!(number(VERSION).is_some(), "{VERSION}");
+        assert_eq!([[0, 50, 0], [0, 50, 1], [1, 0, 1], [1, 0, 10], [1, 1, 0]].map(written), ["0.50", "0.50.1", "1.01", "1.0.10", "1.1"]);
+        assert_eq!(number(VERSION), number(env!("CARGO_PKG_VERSION")));
+        assert_eq!(number(VERSION).map(written).as_deref(), Some(VERSION));
     }
 
     #[test]

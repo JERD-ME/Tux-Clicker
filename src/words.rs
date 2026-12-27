@@ -1,6 +1,6 @@
 //! The texts of the app in other languages. The code holds the English ones: tr() looks for another, and gives the English one when there is none.
 //!
-//! The translations are in languages/*.po, a format that every translation program knows, and become a part of the program. translate.py puts new texts there.
+//! The translations are in languages/*.po, a format that every translation program knows, and become a part of the program. `cargo xtask translate` puts new texts there.
 
 use std::borrow::Cow;
 use std::collections::HashMap;

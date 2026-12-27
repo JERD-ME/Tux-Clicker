@@ -99,6 +99,7 @@ pub enum Id {
     Download,
     Daily,
     AddMenu,
+    RemoveMenu,
     Save,
     Load,
     Logs,

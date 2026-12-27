@@ -1272,12 +1272,24 @@ msgid "It couldn't be installed: {e}"
 msgstr "Elle n'a pas pu être installée : {e}"
 
 #: src/ui/pages.rs
-msgid "It is there, and starts {file}. If you move that file, open it from its new place and press this again."
-msgstr "Elle est là et lance {file}. Si vous déplacez ce fichier, ouvrez-le depuis son nouvel emplacement et appuyez de nouveau ici."
+msgid "It isn't in the menu, and doesn't come back by itself."
+msgstr "Elle n'est pas dans le menu et n'y revient pas toute seule."
+
+#: src/ui/pages.rs
+msgid "It is there, and starts {file}. If you move that file, open it from its new place and update the entry."
+msgstr "Elle est là et lance {file}. Si vous déplacez ce fichier, ouvrez-le depuis son nouvel emplacement et actualisez l'entrée."
 
 #: src/ui/pages.rs
 msgid "Only the AppImage can do this."
 msgstr "Seule l'AppImage peut le faire."
+
+#: src/ui/pages.rs
+msgid "It is there, but is for another file. Updated, it starts {file}."
+msgstr "Elle est là, mais pour un autre fichier. Une fois actualisée, elle lance {file}."
+
+#: src/ui/pages.rs
+msgid "An entry that no menu shows stays, because your desktop knows the app by it when it gives a hotkey or a permission."
+msgstr "Une entrée qu'aucun menu ne montre reste, car votre bureau reconnaît l'appli grâce à elle quand il donne un raccourci ou une autorisation."
 
 #: src/ui/pages.rs
 msgid "GNOME only gives a hotkey to apps that have an entry, so the set-up adds it by itself."
@@ -1290,6 +1302,10 @@ msgstr "Actualiser l'entrée du menu"
 #: src/ui/pages.rs
 msgid "Add Tux Clicker to the app menu"
 msgstr "Ajouter Tux Clicker au menu des applications"
+
+#: src/ui/pages.rs
+msgid "Remove Tux Clicker from the app menu"
+msgstr "Retirer Tux Clicker du menu des applications"
 
 #: src/ui/pages.rs
 msgid "It clicks for you"

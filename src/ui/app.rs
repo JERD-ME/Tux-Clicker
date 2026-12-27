@@ -22,6 +22,7 @@ use crate::clicks::Plan;
 use crate::control::Control;
 use crate::desk;
 use crate::hotkey::{Hotkey, Press};
+use crate::menu_entry::Entry;
 use crate::settings::SharedKept;
 use crate::sounds::{self, Sound};
 use crate::system::{self, Way};
@@ -154,12 +155,10 @@ pub struct App {
     pub block: bool,
     pub meter_on: bool,
     pub dialog: Option<Dialog>,
-    /// The way to the program that a menu entry would start, whether there is one, and what went wrong with it.
+    /// The way to the program that a menu entry would start, what entry there is, and what went wrong with it.
     pub program: String,
-    pub in_menu: bool,
-    /// There is one, but for another file.
-    pub old_in_menu: bool,
-    pub menu_error: String,
+    pub entry: Entry,
+    pub menu_error: Words,
     pub news: News,
     /// The settings are being saved or loaded, for which the desktop asks for a file.
     pub carrying: bool,
@@ -250,9 +249,8 @@ impl App {
             meter_on: false,
             dialog: None,
             program: menu_entry::program(),
-            in_menu: false,
-            old_in_menu: false,
-            menu_error: String::new(),
+            entry: Entry::default(),
+            menu_error: Words::default(),
             news: News::default(),
             carrying: false,
             carried: Words::default(),
@@ -299,8 +297,7 @@ impl App {
     /// Whether there is an entry in the app menu, and for which file.
     fn look_at_menu(&mut self) {
         self.program = menu_entry::program();
-        self.in_menu = menu_entry::up_to_date();
-        self.old_in_menu = !self.in_menu && menu_entry::exists();
+        self.entry = menu_entry::look();
     }
 
     /// Whether to look for new versions by itself, which it does unless the user turned that off.
@@ -404,7 +401,10 @@ impl App {
         }
         self.dirty = true;
         match message {
-            Msg::Done(what) => what(&mut self.control),
+            Msg::Done(what) => {
+                what(&mut self.control);
+                self.look_at_menu(); // the desktop may have wanted an entry for it
+            }
             Msg::Pressed(way, first) => {
                 self.control.was_heard(way, first);
                 if first {
@@ -823,9 +823,22 @@ impl App {
                 self.theme.sounds = !self.theme.sounds;
                 self.sound(Sound::On); // what it sounds like
             }
-            Id::AddMenu => {
-                self.menu_error = menu_entry::add().map_or_else(|e| tr!("That didn't work: {e}", e = e), |()| String::new());
+            Id::AddMenu | Id::RemoveMenu => {
+                let (done, other) = if id == Id::AddMenu { (self.control.add_to_menu(), Id::RemoveMenu) } else { (self.control.remove_from_menu(), Id::AddMenu) };
                 self.look_at_menu();
+                self.menu_error = done.map_or_else(|e| say!("That didn't work: {e}", e = e), |()| Words::default());
+                if self.menu_error.is_empty() {
+                    logs::note(match self.entry {
+                        Entry::Ours => "The app was added to the app menu",
+                        Entry::Hidden => "The app was removed from the app menu. An entry that no menu shows stays for the desktop",
+                        _ => "The app was removed from the app menu",
+                    });
+                    if self.hands.focus == Some(id) {
+                        self.focus(Some(other)); // the one that can be used now
+                    }
+                } else {
+                    logs::note(&format!("The app menu wasn't changed: {}", self.menu_error.english()));
+                }
             }
             Id::Save => {
                 self.carrying = true;
