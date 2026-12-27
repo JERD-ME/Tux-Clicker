@@ -1382,7 +1382,7 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tux-clicker"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -1753,6 +1753,17 @@ name = "xcursor"
 version = "0.3.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
+
+[[package]]
+name = "xtask"
+version = "0.0.0"
+dependencies = [
+ "ring",
+ "rustix",
+ "rustls",
+ "serde_json",
+ "x11rb",
+]
 
 [[package]]
 name = "zbus"

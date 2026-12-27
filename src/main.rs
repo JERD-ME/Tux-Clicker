@@ -39,16 +39,11 @@ pub const BUILD: &str = match option_env!("SOURCE_DATE_EPOCH") {
     None => "unknown",
 };
 
-/// Such as 1.0: Cargo wants a third number, which is only shown when it isn't 0.
-pub const VERSION: &str = {
-    let whole = env!("CARGO_PKG_VERSION");
-    match whole.as_bytes() {
-        [short @ .., b'.', b'0'] => match std::str::from_utf8(short) {
-            Ok(short) => short,
-            Err(_) => whole,
-        },
-        _ => whole,
-    }
+/// As it is shown, such as 1.0 or 1.01. Cargo wants three numbers, and none that begins with a 0, so there these are 1.0.0 and 1.0.1.
+pub const VERSION: &str = match (env!("CARGO_PKG_VERSION_MINOR").as_bytes(), env!("CARGO_PKG_VERSION_PATCH").as_bytes()) {
+    (_, b"0") => concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR")),
+    (b"0", [_]) => concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".0", env!("CARGO_PKG_VERSION_PATCH")),
+    _ => env!("CARGO_PKG_VERSION"),
 };
 
 /// The app with its version, for whoever helps. One that begins with 0 is a pre-release.
@@ -89,7 +84,7 @@ fn run() -> i32 {
             0
         }
         ["--version"] => {
-            print_out!("{}", title());
+            print_out!("{}", renew::title());
             0
         }
         ["--check"] => {

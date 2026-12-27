@@ -2,7 +2,8 @@
 
 use std::collections::HashSet;
 use std::os::fd::AsFd;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,7 @@ const BUTTON_RELEASE: u8 = 5;
 const MOTION: u8 = 6;
 const PAUSE: f64 = 3.0; // seconds between two looks for an X server that isn't there yet
 const STILL: Duration = Duration::from_millis(700); // a key that is held comes again within that
+const RETURN: Duration = Duration::from_millis(20); // so long after the hotkey, a grab must have heard it too, if it hears it at all
 
 macro_rules! x_trouble {
     ($($kind:ty),*) => { $(impl From<$kind> for crate::base::Trouble {
@@ -235,7 +237,10 @@ impl Mouse for XTest {
         }
         match button {
             Some(button) => self.fake(if down { BUTTON_PRESS } else { BUTTON_RELEASE }, button)?,
-            None => self.fake(if down { KEY_PRESS } else { KEY_RELEASE }, code as u8 + X_OFFSET)?,
+            None => {
+                PRESSED.store(code as u8 + X_OFFSET, Relaxed);
+                self.fake(if down { KEY_PRESS } else { KEY_RELEASE }, code as u8 + X_OFFSET)?;
+            }
         }
         self.x.flush()?;
         while self.x.poll_for_event()?.is_some() {}
@@ -248,6 +253,7 @@ impl Mouse for XTest {
             made += 1;
             if is_key(code) {
                 typed = true;
+                PRESSED.store(code as u8 + X_OFFSET, Relaxed);
                 self.fake(KEY_PRESS, code as u8 + X_OFFSET)?;
                 self.fake(KEY_RELEASE, code as u8 + X_OFFSET)?;
                 continue;
@@ -278,6 +284,18 @@ impl Mouse for XTest {
         self.x.xtest_fake_input(MOTION, 0, 0, self.root, x.min(i16::MAX as i32) as i16, y.min(i16::MAX as i32) as i16, 0)?;
         Ok(())
     }
+}
+
+/// How many grabs there are, and when one of them last gave the keyboard back.
+static GRABS: Mutex<(usize, Option<Instant>)> = Mutex::new((0, None));
+static RETURNED: Condvar = Condvar::new();
+/// The last key that was pressed here, as X11 counts.
+static PRESSED: AtomicU8 = AtomicU8::new(0);
+
+/// When the hotkey is pressed, the X server gives all keys to its grab, also those that we press, until the grab gives the keyboard back.
+/// Another way may hear the hotkey sooner. It waits here, or the first key of the clicks would never get to the program that it is meant for.
+pub fn wait_for_keyboard() {
+    let _ = RETURNED.wait_timeout_while(hold(&GRABS), RETURN, |(grabs, last)| *grabs > 0 && last.take().is_none_or(|then| then.elapsed() > RETURN));
 }
 
 /// Listens for one key, whichever window has the keyboard. The other programs don't get this key meanwhile.
@@ -312,16 +330,32 @@ impl Grab {
         let thread = std::thread::Builder::new().name("hotkey".into()).spawn(move || {
             let _ = Self::listen(&x, key, &end, pressed); // the connection ends with this thread, and that gives the key back
         })?;
+        hold(&GRABS).0 += 1;
         Ok(Grab { bell, thread: Some(thread) })
     }
 
     fn listen(x: &RustConnection, key: u8, end: &Bell, pressed: impl Fn()) -> Res<()> {
         let mut down = false;
+        let mut whole = 0; // a key that was pressed while this had the keyboard
         loop {
             while let Some(event) = x.poll_for_event()? {
-                if let Event::KeyPress(e) = event {
-                    x.ungrab_keyboard(x11rb::CURRENT_TIME)?; // or all keys, also those that we press, would come here until this one is let go
+                if let Event::KeyRelease(e) = event
+                    && e.detail != key
+                    && e.detail == PRESSED.load(Relaxed)
+                    && e.detail != std::mem::take(&mut whole)
+                {
+                    // Some program got the press and not the release, and would take the key for held from now on
+                    for kind in [KEY_PRESS, KEY_RELEASE] {
+                        x.xtest_fake_input(kind, e.detail, 0, x11rb::NONE, 0, 0, 0)?;
+                    }
                     x.flush()?;
+                }
+                if let Event::KeyPress(e) = event {
+                    whole = if e.detail == key { 0 } else { e.detail };
+                    x.ungrab_keyboard(x11rb::CURRENT_TIME)?; // or all keys would come here until this one is let go
+                    x.get_input_focus()?.reply()?; // with this answer, it has done that
+                    hold(&GRABS).1 = Some(Instant::now());
+                    RETURNED.notify_all();
                     if !down && e.detail == key {
                         pressed();
                     }
@@ -342,6 +376,7 @@ impl Drop for Grab {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+        hold(&GRABS).0 -= 1;
     }
 }
 

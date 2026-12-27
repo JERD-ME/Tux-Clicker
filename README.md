@@ -13,7 +13,7 @@ An auto clicker for Linux desktops, on X11 and Wayland, in one file (an AppImage
 - It never clicks on its own window, except on the test pad
 - In English, Deutsch, Español, Français and Português (Brasil)
 
-**This is version 1.0.**
+**This is version 1.01.**
 
 ![The page CLICKER, with everything that can be chosen for the clicks](assets/window.png)
 
@@ -48,7 +48,7 @@ On X11 it can click right away. On Wayland a program needs permission to click a
 | Terminal sounds | On at first. Short tones at the start, and when the clicks begin, end or fail. They need `paplay`, `pw-play` or `aplay`, which most desktops have |
 | Show the welcome screen again | The four pages that come at the first start |
 | Update by itself | On at first. Once a day while the app is open, it asks GitHub for a newer version and installs it, see below. Turned off, it only looks when you press "Check for updates", and installs when you press "Update now" |
-| App menu | A button adds Tux Clicker to the menu of your desktop, or updates the entry when the file has moved |
+| App menu | One button adds Tux Clicker to the menu of your desktop, or updates the entry when the file has moved. The other one removes it, and it stays away until you add it again. The hotkey works either way |
 | Save and load the settings | In a file that you choose, for another PC or for later: what you chose on this page and on the page CLICKER, and the hotkey. What the desktop allowed on this PC isn't in it |
 | Logs | A button opens their folder, see below |
 | Licenses and bundled components | The license of Tux Clicker, and the parts inside with theirs |
@@ -57,7 +57,7 @@ These are the files that it writes:
 
 - `~/.config/tux-clicker/`: what you choose, the settings of before when you load others, and the newest report
 - `~/.local/state/tux-clicker/logs/`: one file for each time the app was open. It says which ways to click and to listen were in use, when the clicks began and ended and how many there were, and what failed. It doesn't say which keys you typed. The newest 60 stay. They are in English, for bug reports
-- `~/.local/share/applications/` and `~/.local/share/icons/`: only the entry in the app menu
+- `~/.local/share/applications/` and `~/.local/share/icons/`: only the entry in the app menu. Some desktops pass the hotkey on only to an app that has one. There it stays when you remove the app from the menu, but no menu shows it
 - Its own file, when it updates itself
 
 ## Updates
@@ -130,7 +130,7 @@ Many online games and websites forbid auto clickers. Whether you may use one the
 
 ## Build it
 
-`./build.sh` makes the file for the processor of this PC, and `./build.sh x86_64 aarch64` makes both, in `dist/`. Each is one static program that is its own AppImage, so nothing is unpacked or mounted when it starts. It needs `mksquashfs`, `python3`, and Rust with the target of each processor:
+`cargo xtask build` makes the file for the processor of this PC, and `cargo xtask build x86_64 aarch64` makes both, in `dist/`. Each is one static program that is its own AppImage, so nothing is unpacked or mounted when it starts. The tools for that and the tests are written in Rust as well, in `xtask/`. The build needs `mksquashfs`, a C compiler for the PC itself, and Rust with the target of each processor:
 
 | For | Target | C compiler |
 |---|---|---|
@@ -139,17 +139,20 @@ Many online games and websites forbid auto clickers. Whether you may use one the
 
 The file for another processor than your own also takes `qemu-user-static`, because the program packs itself.
 
-`cargo test` runs the tests of the parts, on ARM with `--target aarch64-unknown-linux-musl`. These work with the finished file:
+`cargo test` runs the tests of the parts, on ARM with `--target aarch64-unknown-linux-musl`. `cargo test -p xtask --target host-tuple` runs those of the tools. These work with the finished file:
 
-- `DISPLAY=:50 python tests/x11_test.py dist/Tux_Clicker-x86_64.AppImage`: the whole app on an X server such as Xvfb
-- `DISPLAY=:51 python tests/settings_test.py dist/Tux_Clicker-x86_64.AppImage`: the welcome screen, the languages, the updates, the settings in a file, the logs and the licenses
-- `tests/distros_test.sh 60 debian:13 alpine:3.23`: in containers of distros
+- `DISPLAY=:50 cargo xtask test-x11 dist/Tux_Clicker-x86_64.AppImage`: the whole app on an X server such as Xvfb, with a window manager such as Openbox
+- `DISPLAY=:51 cargo xtask test-settings dist/Tux_Clicker-x86_64.AppImage`: the welcome screen, the languages, the app menu, the updates, the settings in a file, the logs and the licenses. It needs `openssl`
+- `DISPLAY=:52 cargo xtask test-update old.AppImage dist/Tux_Clicker-x86_64.AppImage`: whether another version updates itself to this one. It needs `openssl`
+- `cargo xtask test-distros debian:13 alpine:3.23`: in containers of distros. It needs `docker` and `Xvfb`
+
+`cargo xtask` alone says what else there is.
 
 ## Translate it
 
 The texts of each language are in `languages/`, as `.po` files that Poedit, Lokalize or Weblate can open. If you speak one of them, corrections are welcome. When all of a file is checked, set `X-Reviewed: yes` at its beginning, and the app no longer says that a program translated it.
 
-After a change of a text in the code, `python3 translate.py` brings the files up to date and says how much is missing. For another language, copy the head of a file, and add it to `FILES` in `src/words.rs`.
+After a change of a text in the code, `cargo xtask translate` brings the files up to date and says how much is missing. For another language, copy the head of a file, and add it to `FILES` in `src/words.rs`.
 
 ## Report a problem
 

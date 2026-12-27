@@ -18,7 +18,7 @@ use crate::uinput::VirtualMouse;
 use crate::words::Words;
 use crate::wlr::VirtualPointer;
 use crate::x11::{Ear, Grab, XTest};
-use crate::{access, logs, uinput};
+use crate::{access, logs, uinput, x11};
 
 const SETUP: &str = later!("Set-up is needed first.");
 const LATE: Duration = Duration::from_millis(700); // so much later than the first way, another one may tell of the same press
@@ -248,6 +248,13 @@ impl Opener {
         can.into_iter().filter(|way| !there.contains(way)).filter_map(|way| self.listen(way).ok().flatten()).collect()
     }
 
+    /// The desktop has to know who asks.
+    fn show_ourselves(&self) {
+        if menu_entry::introduce(&hold(&self.kept)) {
+            std::thread::sleep(Duration::from_millis(500)); // the portal has to notice it
+        }
+    }
+
     /// None: it needs a question first.
     fn mouse(&self, way: Way) -> Res<Option<(Way, SharedMouse)>> {
         let mut mouse: Box<dyn Mouse> = match way {
@@ -260,7 +267,7 @@ impl Opener {
                 if !self.ask && token.is_empty() {
                     return Ok(None);
                 }
-                show_ourselves();
+                self.show_ourselves();
                 let open = |token: &str| PortalMouse::new(token, |new| hold(&self.kept).set("portal-token", new));
                 let mut mouse = open(&token)?;
                 if !mouse.prepare(self.output) && !token.is_empty() && self.ask {
@@ -287,7 +294,12 @@ impl Opener {
         let key = &self.hotkey;
         let pressed = || {
             let presses = self.presses.clone();
-            move || presses.press(way)
+            move || {
+                if way != Way::X11 && hold(&presses.run).is_none() {
+                    x11::wait_for_keyboard(); // the clicks begin with this
+                }
+                presses.press(way);
+            }
         };
         let post = || self.presses.post.clone();
         let lost = || {
@@ -313,7 +325,7 @@ impl Opener {
                 if !self.ask && hold(&self.kept).get("portal-key") != trigger {
                     return Ok(None);
                 }
-                show_ourselves();
+                self.show_ourselves();
                 let turn = hold(&self.kept).number("portal-turn", 0);
                 let open = |turn: i64| PortalKey::new(&trigger, turn, pressed(), lost(), changed());
                 let mut one = open(turn)?;
@@ -328,13 +340,6 @@ impl Opener {
             }
         };
         Ok(Some(Key { id, way, by }))
-    }
-}
-
-/// Desktops name an app by its menu entry in their questions, and GNOME gives no hotkey to one without.
-fn show_ourselves() {
-    if !menu_entry::program().is_empty() && !menu_entry::up_to_date() && menu_entry::add().is_ok() {
-        std::thread::sleep(Duration::from_millis(500)); // the portal has to notice it
     }
 }
 
@@ -483,6 +488,28 @@ impl Control {
         self.key = None;
         self.key_error.clear();
         self.deaf = false;
+    }
+
+    // ---- the app menu ----
+
+    /// Whether the desktop has to know the app by its menu entry: for the portal, or for what it has allowed before.
+    fn needs_entry(&self) -> bool {
+        let kept = hold(&self.kept);
+        self.job || self.mouse_way() == Some(Way::Portal) || self.key_way() == Some(Way::Portal) || ["portal-token", "portal-key"].iter().any(|name| !kept.get(name).is_empty())
+    }
+
+    pub fn add_to_menu(&self) -> std::io::Result<()> {
+        menu_entry::add(&mut hold(&self.kept))
+    }
+
+    pub fn remove_from_menu(&self) -> std::io::Result<()> {
+        let needed = self.needs_entry();
+        menu_entry::remove(&mut hold(&self.kept), needed)
+    }
+
+    /// Whether the user has removed the app from the menu.
+    pub fn out_of_menu(&self) -> bool {
+        menu_entry::unwanted(&hold(&self.kept))
     }
 
     // ---- getting permission ----

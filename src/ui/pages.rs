@@ -13,6 +13,7 @@ use super::window::is_tiling;
 use crate::carry::before;
 use crate::codes::{LEFT, MIDDLE, RIGHT};
 use crate::hotkey::{Press, shown};
+use crate::menu_entry::Entry;
 use crate::system::{CLICK_WAYS, KEY_WAYS, Way};
 use crate::words::{self, Words, decimal, thousands, tr};
 use crate::{BUILD, VERSION, is_early, logs, updates};
@@ -694,17 +695,27 @@ impl App {
     }
 
     fn app_menu(&self) -> Vec<Node> {
+        let (entry, own) = (self.entry, !self.program.is_empty());
+        let out = tr!("It isn't in the menu, and doesn't come back by itself.");
         let says = if !self.menu_error.is_empty() {
-            self.menu_error.clone()
-        } else if self.in_menu {
-            tr!("It is there, and starts {file}. If you move that file, open it from its new place and press this again.", file = self.program)
-        } else if self.program.is_empty() {
+            self.menu_error.to_string()
+        } else if entry == Entry::Ours {
+            tr!("It is there, and starts {file}. If you move that file, open it from its new place and update the entry.", file = self.program)
+        } else if !own {
             tr!("Only the AppImage can do this.").into()
+        } else if entry == Entry::Other {
+            tr!("It is there, but is for another file. Updated, it starts {file}.", file = self.program)
+        } else if entry == Entry::Hidden {
+            some_words(&[out, tr!("An entry that no menu shows stays, because your desktop knows the app by it when it gives a hotkey or a permission.")])
+        } else if self.control.out_of_menu() {
+            out.into()
         } else {
             tr!("GNOME only gives a hotkey to apps that have an entry, so the set-up adds it by itself.").into()
         };
-        let words = if self.in_menu || self.old_in_menu { tr!("Update the app menu entry") } else { tr!("Add Tux Clicker to the app menu") };
-        vec![button(Id::AddMenu, words, Shape::Push).on(!self.program.is_empty() && !self.in_menu), hint(says)]
+        let shown = matches!(entry, Entry::Ours | Entry::Other);
+        let add = button(Id::AddMenu, if shown { tr!("Update the app menu entry") } else { tr!("Add Tux Clicker to the app menu") }, Shape::Push).on(own && entry != Entry::Ours);
+        let remove = button(Id::RemoveMenu, tr!("Remove Tux Clicker from the app menu"), Shape::Push).on(shown);
+        vec![row(8, vec![add, remove]), hint(says)]
     }
 
     // ---- the welcome screen ----

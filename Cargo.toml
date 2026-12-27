@@ -1,6 +1,6 @@
 [package]
 name = "tux-clicker"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 rust-version = "1.95"
 description = "An auto clicker for Linux desktops, on X11 and Wayland"
@@ -35,8 +35,16 @@ strip = true
 [profile.dev]
 opt-level = 1
 
-[lints.rust]
+[lints]
+workspace = true
+
+# xtask isn't a part of the app: it builds and tests it, see .cargo/config.toml
+[workspace]
+members = ["xtask"]
+default-members = ["."]
+
+[workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
-[lints.clippy]
+[workspace.lints.clippy]
 type_complexity = "allow"

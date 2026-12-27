@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::os::unix::fs::{FileExt, OpenOptionsExt, symlink};
 use std::path::Path;
 
-const DESKTOP: &str = concat!("[Desktop Entry]\nType=Application\nName=Tux Clicker\nComment=Auto clicker for X11 and Wayland\nExec=AppRun\nIcon=tux-clicker\nTerminal=false\nCategories=Utility;\nX-AppImage-Version=", env!("CARGO_PKG_VERSION"), "\n");
+const DESKTOP: &str = "[Desktop Entry]\nType=Application\nName=Tux Clicker\nComment=Auto clicker for X11 and Wayland\nExec=AppRun\nIcon=tux-clicker\nTerminal=false\nCategories=Utility;\n";
 
 fn itself() -> io::Result<File> {
     File::open("/proc/self/exe")
@@ -35,7 +35,7 @@ fn extract(folder: &Path) -> io::Result<()> {
     let _ = std::fs::remove_file(folder.join("AppRun"));
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o755).open(folder.join("AppRun"))?;
     io::Write::write_all(&mut file, &program)?;
-    std::fs::write(folder.join("tux-clicker.desktop"), DESKTOP)?;
+    std::fs::write(folder.join("tux-clicker.desktop"), format!("{DESKTOP}X-AppImage-Version={}\n", crate::VERSION))?;
     std::fs::write(folder.join("tux-clicker.svg"), crate::menu_entry::ICON)?;
     std::fs::write(folder.join("LICENSE"), include_str!("../LICENSE"))?;
     let _ = std::fs::remove_file(folder.join(".DirIcon"));

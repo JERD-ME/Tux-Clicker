@@ -15,7 +15,7 @@ use rustix::fs::Access;
 
 use crate::base::{Res, failed, hold, unhindered};
 use crate::updates::{self, Asset};
-use crate::{image, menu_entry};
+use crate::{VERSION, image, menu_entry};
 
 /// The file that this window has put in the place of the one that runs.
 static PLACED: Mutex<Option<(u64, u64)>> = Mutex::new(None);
@@ -124,7 +124,20 @@ fn starts(file: &Path, version: &str) -> bool {
 
 /// Whether this is what the app says when it is asked for its version. So that must never change.
 fn is_version(said: &str, version: &str) -> bool {
-    said.strip_prefix("Tux Clicker ").and_then(|rest| rest.split_whitespace().next()) == Some(version)
+    let number = said.strip_prefix("Tux Clicker ").and_then(|rest| rest.split_whitespace().next()).and_then(updates::number);
+    number.is_some() && number == updates::number(version)
+}
+
+/// What the app says when it is asked for its version. The window that is about to install this file starts it under the name of beside(). It gets the number
+/// as Cargo has it, such as 1.0.1, which can't be taken for another one.
+pub fn title() -> String {
+    let name = std::env::current_exe().ok().and_then(|own| own.file_name().map(|name| name.to_string_lossy().into_owned())).unwrap_or_default();
+    title_as(&name)
+}
+
+fn title_as(name: &str) -> String {
+    let whole = env!("CARGO_PKG_VERSION");
+    if name.starts_with('.') && name.ends_with(".new") { crate::title().replacen(VERSION, whole.strip_suffix(".0").unwrap_or(whole), 1) } else { crate::title() }
 }
 
 /// Starts the new file. It asks this window to end, and takes its place.
@@ -142,8 +155,10 @@ mod tests {
     #[test]
     fn a_version_is_recognized_by_what_the_app_says() {
         assert!(is_version(&format!("{}\n", crate::title()), crate::VERSION));
-        assert!(is_version("Tux Clicker 1.2.1\n", "1.2.1") && is_version("Tux Clicker 0.5 (pre-release)\n", "0.5"));
-        for (said, version) in [("Tux Clicker 1.20\n", "1.2"), ("Tux Crew 1.2\n", "1.2"), ("", "1.2"), ("Tux Clicker 1.2.1\n", "1.2")] {
+        assert!(is_version("Tux Clicker 1.2.1\n", "1.2.1") && is_version("Tux Clicker 0.5 (pre-release)\n", "0.5") && is_version("Tux Clicker 1.0.1\n", "1.01"));
+        assert_eq!(title_as("Tux_Clicker.AppImage"), crate::title());
+        assert!(is_version(&title_as(".Tux_Clicker.AppImage.new"), VERSION) && !title_as(".Tux_Clicker.AppImage.new").contains(".0 "));
+        for (said, version) in [("Tux Clicker 1.20\n", "1.2"), ("Tux Crew 1.2\n", "1.2"), ("", "1.2"), ("Tux Clicker 1.2.1\n", "1.2"), ("Tux Clicker 1.1\n", "1.01"), ("Tux Clicker x\n", "x")] {
             assert!(!is_version(said, version), "{said}");
         }
     }

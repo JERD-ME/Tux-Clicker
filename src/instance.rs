@@ -36,7 +36,7 @@ fn ask(words: &str) -> io::Result<(String, UnixStream)> {
     line.write_all(words.as_bytes())?;
     line.shutdown(Shutdown::Write)?;
     let mut answer = String::new();
-    let _ = line.read_to_string(&mut answer);
+    line.read_to_string(&mut answer)?; // one that takes too long hasn't said anything about itself
     Ok((answer, line))
 }
 

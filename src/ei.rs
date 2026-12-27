@@ -151,6 +151,7 @@ impl Line {
                 self.waiting.remove(&source);
                 self.kinds.remove(&source);
             }
+            (Kind::Seat, 0) => _ = self.abilities.remove(&source),
             (Kind::Seat, 2) => {
                 self.abilities.entry(source).or_default().insert(text_at(body, 8)?, u64_at(body, 0)?);
             }
