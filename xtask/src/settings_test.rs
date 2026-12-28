@@ -1,4 +1,4 @@
-//! The welcome screen and the page SETTINGS on a real X server: the languages, the updates, the app menu, the settings in a file, the logs and the licenses.
+//! The welcome screen and the page Settings on a real X server: the languages, the updates, the app menu, the settings in a file, the logs and the licenses.
 //! It takes openssl for a stand-in of GitHub on this PC. Nothing is asked on the internet.
 
 use std::fs;
@@ -14,19 +14,19 @@ use crate::screen::{key, pause, until};
 use crate::stage::{Stage, TITLE, count};
 use crate::{Res, fail, version};
 
-type Picture = Vec<[u8; 3]>;
+pub type Picture = Vec<[u8; 3]>;
 
 const PAGE: &str = "https://github.com/JERD-ME/Tux-Clicker/releases";
-const SETTINGS: [&str; 3] = ["ctrl+Tab"; 3]; // from the page CLICKER, where START has the focus
-// So many steps back from START
+const SETTINGS: [&str; 3] = ["ctrl+Tab"; 3]; // from the page Clicker, where Start has the focus
+// So many steps back from Start
 const LICENSES: usize = 1;
-const LOGS: usize = 2;
-const LOAD: usize = 3;
-const SAVE: usize = 4;
-const MENU: usize = 5;
-const DAILY: usize = 6;
-const CHECK: usize = 7;
-const TOUR: usize = 8;
+const TOUR: usize = 2;
+const LOGS: usize = 3;
+const LOAD: usize = 4;
+const SAVE: usize = 5;
+const MENU: usize = 6;
+const DAILY: usize = 7;
+const CHECK: usize = 8;
 const SOUNDS: usize = 9;
 const LEFT: u32 = 1;
 const RIGHT: u32 = 3;
@@ -55,7 +55,7 @@ pub fn work(file: &Path, wanted: &[&str]) -> Res<()> {
     stage.play(&parts, wanted)
 }
 
-/// Opens the page SETTINGS, and goes so many steps back from START.
+/// Opens the page Settings, and goes so many steps back from Start.
 fn settings_at(s: &Stage, steps: usize) -> Res<()> {
     s.keys(SETTINGS.into_iter().chain(std::iter::repeat_n("shift+Tab", steps)))
 }
@@ -67,7 +67,7 @@ fn inside(s: &Stage) -> Res<Picture> {
 }
 
 /// How much of two pictures isn't the same, from 0 to 1.
-fn differ(a: &Picture, b: &Picture) -> f64 {
+pub fn differ(a: &Picture, b: &Picture) -> f64 {
     let parts = a.as_flattened().iter().zip(b.as_flattened());
     parts.filter(|(a, b)| a.abs_diff(**b) > 40).count() as f64 / a.as_flattened().len() as f64
 }
@@ -80,34 +80,40 @@ fn mode(path: &Path) -> u32 {
     fs::metadata(path).map_or(0, |about| about.permissions().mode() & 0o777)
 }
 
+/// The same without what shows above and below a large box in front.
+fn in_front(s: &Stage) -> Res<Picture> {
+    let (left, top, wide, high) = s.place()?;
+    s.screen.picture((left + 210, top + 190, wide - 260, high - 400))
+}
+
 fn welcome(s: &mut Stage) -> Res<()> {
     s.look(&[("welcomed", "no")])?;
     s.start(&[("milliseconds", "100")])?;
-    let first = inside(s)?;
+    let first = in_front(s)?;
     let (got, _) = s.run_for(1.0)?;
     let both = count(&got, LEFT);
     s.expect("the hotkey works while the welcome screen is open", (8..13).contains(&both.0), both);
     let kept = s.looks();
     s.expect("it is in English at first", kept.get("language").is_none_or(|one| one == "en"), &kept);
     let mut pages = vec![first.clone()];
-    for _ in 0..3 {
+    for _ in 0..2 {
         s.keys(["Return"])?;
-        pages.push(inside(s)?);
+        pages.push(in_front(s)?);
     }
     let others = pages.iter().enumerate().all(|(n, a)| pages[..n].iter().all(|b| differ(a, b) > 0.005));
-    s.expect("it has four pages", others, pages.iter().map(|b| differ(&pages[0], b)).collect::<Vec<_>>());
+    s.expect("it has three pages", others, pages.iter().map(|b| differ(&pages[0], b)).collect::<Vec<_>>());
     s.keys(["Return"])?;
-    let after = inside(s)?;
+    let after = in_front(s)?;
     s.end();
     let kept = s.looks();
     s.expect("and is remembered as seen", is(s, "welcomed", "yes"), &kept);
     s.start(&[])?;
     s.screen.front(TITLE)?;
-    let now = inside(s)?;
+    let now = in_front(s)?;
     s.expect("it doesn't come again", differ(&after, &now) < 0.005 && differ(&first, &now) > 0.005, (differ(&after, &now), differ(&first, &now))); // the page says which key was heard
     settings_at(s, TOUR)?;
     s.keys(["space"])?;
-    let now = inside(s)?;
+    let now = in_front(s)?;
     s.expect("until the button in the settings is pressed", differ(&first, &now) < 0.005, differ(&first, &now));
     s.keys(["Escape"])
 }
@@ -134,7 +140,7 @@ fn languages(s: &mut Stage) -> Res<()> {
     s.look(&[])?;
     s.start(&[])?;
     settings_at(s, SOUNDS)?;
-    s.keys(["shift+Tab", "shift+Tab", "Right"])?; // over the startup screen to the languages
+    s.keys(["shift+Tab", "Right"])?; // to the languages
     let now = inside(s)?;
     s.expect("another one is there at once, without a new start", is(s, "language", "de") && differ(&english, &now) > 0.01, differ(&english, &now));
     let log = s.log();
@@ -157,7 +163,7 @@ fn logs(s: &mut Stage) -> Res<()> {
     let opened = s.opened();
     s.expect("the button opens their folder", opened == [s.logs().display().to_string()], &opened);
     let before = inside(s)?;
-    s.keys(["Tab", "space"])?;
+    s.keys(["Tab", "Tab", "space"])?; // over the welcome screen
     let own = inside(s)?;
     s.expect("the license of the app shows", differ(&before, &own) > 0.02, differ(&before, &own));
     s.keys(["shift+Tab", "Right"])?;
@@ -205,6 +211,11 @@ fn menu(s: &mut Stage) -> Res<()> {
     pause(1.5);
     let kept = s.kept();
     s.expect("until the user adds it again", there().contains(&starts) && !there().contains("NoDisplay") && !out(s), &kept);
+
+    let right = fs::read(&icon)?;
+    fs::write(&icon, "<svg/>")?;
+    s.start(&[])?;
+    s.expect("its icon is always that of the app", fs::read(&icon)? == right, "");
 
     // the desktop has allowed something, which belongs to the entry
     s.start(&[("milliseconds", "100"), ("portal-token", "a")])?;
@@ -520,7 +531,7 @@ fn to_the_new_one(s: &mut Stage) -> Res<()> {
     let (new, (number, shown)) = (fs::read(s.home.join("new"))?, version()?);
     u.offer(&number, new.clone(), json!({}));
     s.look(&[("updates-daily", "yes")])?;
-    s.start(&[])?;
+    s.start_for(3.0, &[])?;
     let said = s.wait_for(&["is in the place of this one, and", "couldn't be put", "You have the newest", "Your version"], 0);
     s.expect(format!("{} takes {number}", u.version), said.contains("is in the place") && fs::read(&s.file)? == new, &said);
     settings_at(s, 1)?; // to the button in the header, which says "Restart into version ..."
@@ -573,14 +584,14 @@ fn settings_file(s: &mut Stage) -> Res<()> {
     let read = |path: &Path| -> Value { serde_json::from_slice(&fs::read(path).unwrap_or_default()).unwrap_or_default() };
     let hotkey = json!(json!({"code": 66, "key": "F8", "mods": [], "sign": ""}).to_string()).to_string();
     let own = [("milliseconds", "40"), ("hotkey", &hotkey), ("alternate", "1"), ("second-button", "273"), ("portal-token", "secret"), ("app-menu", "no")];
-    s.look(&[("colour", "amber"), ("language", "es")])?;
+    s.look(&[("text-size", "24"), ("language", "es")])?;
     s.start(&own)?;
     settings_at(s, SAVE)?;
     s.keys(["space"])?;
     pause(0.5);
     let there = read(&saved);
     let (look, clicks) = (&there["look"], &there["clicks"]);
-    s.expect("the settings are saved to a file", there["app"] == "Tux Clicker" && look["colour"] == "amber" && clicks["milliseconds"] == "40" && clicks["hotkey"].to_string().contains("F8"), &there);
+    s.expect("the settings are saved to a file", there["app"] == "Tux Clicker" && look["text-size"] == "24" && clicks["milliseconds"] == "40" && clicks["hotkey"].to_string().contains("F8"), &there);
     s.expect("without what is only for this PC", look.get("welcomed").is_none() && clicks.get("portal-token").is_none() && clicks.get("app-menu").is_none(), &there);
     fs::write(&saved, "mine")?;
     s.keys(["space"])?;
@@ -596,21 +607,21 @@ fn settings_file(s: &mut Stage) -> Res<()> {
     s.expect("and with one it is", read(&saved)["clicks"] == *clicks, read(&saved));
     s.end();
 
-    s.look(&[("colour", "blue"), ("terminal-sounds", "no")])?;
+    s.look(&[("text-size", "16"), ("sounds", "no")])?;
     s.start(&[("milliseconds", "500"), ("count", "7"), ("ends", "1")])?;
     settings_at(s, LOAD)?;
-    let blue = inside(s)?;
+    let small = inside(s)?;
     s.keys(["space"])?;
     pause(0.5);
-    s.expect("nothing changes before the answer", is(s, "colour", "blue"), "");
+    s.expect("nothing changes before the answer", is(s, "text-size", "16"), "");
     s.keys(["Return"])?;
     pause(0.5);
     let (looks, kept, now) = (s.looks(), s.kept(), inside(s)?);
     let same = [("milliseconds", "40"), ("ends", "0"), ("alternate", "1")].iter().all(|(name, value)| kept.get(*name).is_some_and(|there| there == value));
-    s.expect("the settings of the file are there at once", is(s, "colour", "amber") && is(s, "language", "es") && same && differ(&blue, &now) > 0.02, (&looks, &kept));
-    s.expect("what the file doesn't have is as at first", looks.get("terminal-sounds").is_none_or(|value| value == "yes"), &looks);
+    s.expect("the settings of the file are there at once", is(s, "text-size", "24") && is(s, "language", "es") && same && differ(&small, &now) > 0.02, (&looks, &kept));
+    s.expect("what the file doesn't have is as at first", looks.get("sounds").is_none_or(|value| value == "yes"), &looks);
     let old = read(&before);
-    s.expect("those of before are kept", old["look"]["colour"] == "blue" && old["clicks"]["milliseconds"] == "500", &old);
+    s.expect("those of before are kept", old["look"]["text-size"] == "16" && old["clicks"]["milliseconds"] == "500", &old);
     s.screen.front("receiver")?;
     s.leave()?;
     let t = Instant::now();
@@ -623,7 +634,7 @@ fn settings_file(s: &mut Stage) -> Res<()> {
     fs::write(&saved, "{\"app\": \"Tux Crew\"}")?;
     s.keys(["space"])?;
     let said = s.wait_for(&["couldn't be loaded"], 0);
-    s.expect("another file changes nothing", said.contains("This isn't a file with the settings of this app") && is(s, "colour", "amber"), &said);
+    s.expect("another file changes nothing", said.contains("This isn't a file with the settings of this app") && is(s, "text-size", "24"), &said);
     fs::remove_file(&saved)?;
     s.keys(["space"])?;
     let said = s.wait_for(&["There is no file"], 0);

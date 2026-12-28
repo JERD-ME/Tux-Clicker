@@ -11,7 +11,7 @@ body:
     id: report
     attributes:
       label: The report of the app
-      description: Open the page SYSTEM, press "Copy a report", and paste it here. If the app doesn't start, run it in a terminal with --check instead.
+      description: Open the page System, press "Copy a report", and paste it here. If the app doesn't start, run it in a terminal with --check instead.
       render: text
     validations:
       required: true

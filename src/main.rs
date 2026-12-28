@@ -56,12 +56,12 @@ pub fn is_early() -> bool {
 }
 
 fn usage() -> String {
-    let rows = |all: &[(&str, &str)]| all.iter().map(|(option, words)| format!("  {option:<12}{words}\n")).collect::<String>();
+    let rows = |all: &[(&str, &str)]| all.iter().map(|(option, words)| format!("  {option:<16}{words}\n")).collect::<String>();
     format!(
         "{}\n\n{}\n\n{}\n{}\n{}",
         tr!("Tux Clicker: an auto clicker for Linux desktops, on X11 and Wayland."),
         tr!("Start it without options to open the window. While it is open, these do something with it:"),
-        rows(&[("--toggle", tr!("start the clicks, or stop them")), ("--start", tr!("start them")), ("--stop", tr!("stop them"))]),
+        rows(&[("--toggle", tr!("start the clicks, or stop them")), ("--start", tr!("start them")), ("--stop", tr!("stop them")), ("--profile NAME", tr!("switch to the profile with this name"))]),
         tr!("These need no window:"),
         rows(&[("--check", tr!("say what was found on this system: the desktop, and the ways to click")), ("--version", tr!("show the version")), ("--help", tr!("show this text"))]).trim_end()
     )
@@ -98,6 +98,17 @@ fn run() -> i32 {
             print_error!("{}", tr!("The window of Tux Clicker isn't open. Open it first."));
             1
         }
+        ["--profile", name] => match instance::call_profile(name) {
+            Some(true) => 0,
+            Some(false) => {
+                print_error!("{}", tr!("There is no profile {name}.", name = name));
+                1
+            }
+            None => {
+                print_error!("{}", tr!("The window of Tux Clicker isn't open. Open it first."));
+                1
+            }
+        },
         _ => {
             print_error!("{}\n\n{}", tr!("Unknown option: {option}", option = options.join(" ")), usage());
             2

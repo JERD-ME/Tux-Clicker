@@ -23,7 +23,7 @@ const X_OFFSET: u8 = 8; // X11 counts keys from 8
 const TAP: Duration = Duration::from_millis(12); // how long a key is down
 const WORK: Duration = Duration::from_micros(100); // that a program with a usual toolkit needs for one click or key, or longer
 /// Numbers of the kernel for the keys that the tests press.
-const KEYS: [(&str, u8); 24] = [
+const KEYS: [(&str, u8); 26] = [
     ("F1", 59),
     ("F2", 60),
     ("F3", 61),
@@ -36,7 +36,9 @@ const KEYS: [(&str, u8); 24] = [
     ("Tab", 15),
     ("q", 16),
     ("Return", 28),
+    ("w", 17),
     ("a", 30),
+    ("m", 50),
     ("space", 57),
     ("ctrl", 29),
     ("shift", 42),
@@ -94,6 +96,12 @@ impl Screen {
     pub fn hold(&self, key: &str, down: bool) -> Res<()> {
         let Some((_, code)) = KEYS.iter().find(|one| one.0 == key) else { return fail(format!("The tests don't know the key {key}.")) };
         self.fake(if down { KEY_PRESS } else { KEY_RELEASE }, code + X_OFFSET, (0, 0))
+    }
+
+    /// Whether this key is down, whoever holds it. code: as the kernel counts.
+    pub fn is_down(&self, code: u8) -> Res<bool> {
+        let code = code + X_OFFSET;
+        Ok(self.x.query_keymap()?.reply()?.keys[usize::from(code / 8)] & 1 << (code % 8) != 0)
     }
 
     /// Such as "ctrl+Tab".

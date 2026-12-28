@@ -7,10 +7,10 @@ use super::app::App;
 use super::canvas::Style;
 use super::dialogs::{Dialog, leaves};
 use super::pages::{CORNER, EDGE};
-use super::pointer::{self, Shape};
+use super::pointer::Shape;
 use super::reader::{Wish, number_of};
-use super::scene::{Role, Spot};
-use super::window::{Cursor, Edges, Event, Key};
+use super::scene::{Field, Role, Spot, field_start};
+use super::window::{Edges, Event, Key};
 use crate::codes::{CTRL, LEFT, RIGHT, SHIFT};
 
 const DOUBLE: Duration = Duration::from_millis(400);
@@ -40,8 +40,8 @@ impl App {
             Event::Active(on) => {
                 self.hands.active = on;
                 self.hands.held = None;
+                self.let_go_here(); // the next window gets that key
                 self.grabbed = None;
-                self.block = true;
                 self.dirty = true;
                 self.tell();
                 if on {
@@ -58,8 +58,10 @@ impl App {
             Event::Wheel(steps) => self.wheel(steps),
             Event::Key(key) => self.key(key),
             Event::Pasted(text) => {
+                let letters = &self.theme.letters;
                 if let Some(field) = self.hands.focus.and_then(|id| self.fields.get_mut(&id)) {
-                    field.insert(text.trim());
+                    let text: String = text.trim().chars().filter(|c| letters.has(*c)).take(field.letters.unwrap_or(usize::MAX)).collect();
+                    field.insert(&text);
                     self.recount();
                 }
             }
@@ -105,16 +107,10 @@ impl App {
             None if field => Shape::Text,
             None => Shape::Arrow,
         };
-        let own = self.theme.own_pointer();
-        let now = Some((shape, own, self.theme.palette, self.theme.u(pointer::size())));
+        let now = Some((shape, self.theme.u(100)));
         if self.cursor != now {
             self.cursor = now;
-            self.window.cursor(if own {
-                let (picture, x, y) = pointer::draw(shape, &self.theme, self.theme.u(pointer::size()));
-                Cursor::Drawn(picture, x, y)
-            } else {
-                Cursor::Usual(shape)
-            });
+            self.window.cursor(shape);
         }
     }
 
@@ -140,15 +136,15 @@ impl App {
         }
     }
 
-    /// The mouse is at this letter of a number.
+    /// The mouse is at this letter of what was typed.
     fn place_caret(&mut self, id: Id, x: i32, select: bool) {
         let theme = &self.theme;
-        let (Some(right), pad) = (self.scene.spot(id).map(|s| s.at.right()), self.theme.u(7)) else { return };
+        let Some(at) = self.scene.spot(id).map(|s| s.at) else { return };
         if let Some(field) = self.fields.get_mut(&id) {
-            let start = right - pad - theme.width(&field.text, Style::Text);
+            let start = field_start(theme, field, at);
             // the place between two letters that is the closest
             let far = |n: &usize| (start + theme.width(&field.text[..*n], Style::Text) - x).abs();
-            let place = (0..=field.text.len()).min_by_key(far).unwrap_or(0);
+            let place = field.places().min_by_key(far).unwrap_or(0);
             field.move_to(place, select);
             self.dirty = true;
         }
@@ -166,11 +162,6 @@ impl App {
             if self.hands.focus != Some(Id::Pad) {
                 self.focus(Some(Id::Pad));
             }
-            return;
-        }
-        let framed = self.layout.title.has(x, y) || self.edges_at(x, y).is_some();
-        if !framed && (self.start.is_some() || self.skipped.take().is_some_and(|then| then.elapsed() < DOUBLE)) {
-            self.end_start(true); // it was for that screen, not for a button below it
             return;
         }
         let on_own = spot.is_some_and(|s| matches!(s.0, Id::Leave | Id::LeaveSign | Id::Close | Id::Minimize | Id::Maximize));
@@ -263,7 +254,7 @@ impl App {
 
     /// Touchpads and fine wheels turn by small parts of a step, which add up.
     fn wheel(&mut self, steps: f64) {
-        let field = self.hands.hover.filter(|id| self.hands.focus == Some(*id) && self.fields.contains_key(id));
+        let field = self.hands.hover.filter(|id| self.hands.focus == Some(*id) && self.fields.get(id).is_some_and(Field::is_number));
         let field = field.filter(|id| self.scene.spot(*id).is_some_and(|s| s.enabled));
         self.turned += steps * if field.is_some() { 1.0 } else { 3.0 * self.line() as f64 };
         let whole = (self.turned + self.turned.signum() * 1e-6).trunc(); // ten tenths are a little less than one
@@ -282,7 +273,7 @@ impl App {
         if self.hands.focus != id
             && let Some(field) = self.hands.focus.and_then(|old| self.fields.get_mut(&old))
         {
-            field.set(field.value()); // so that an empty one shows what counts
+            field.settle();
         }
         self.hands.focus = id;
         self.dirty = true;
@@ -347,7 +338,7 @@ impl App {
     }
 
     fn step(&mut self, id: Id, by: i64) {
-        if let Some(field) = self.fields.get_mut(&id) {
+        if let Some(field) = self.fields.get_mut(&id).filter(|field| field.is_number()) {
             field.set((field.value() as i64 + by).clamp(field.least as i64, field.most as i64) as u32);
             field.select_all();
             self.recount();
@@ -355,10 +346,6 @@ impl App {
     }
 
     fn key(&mut self, key: Key) {
-        let skips = self.start.is_some() && key.down;
-        if skips {
-            self.end_start(false);
-        }
         if self.dialog.is_none() && self.hands.focus == Some(Id::Pad) && self.page == 1 && self.pad.awaits(key.code) {
             // Tab may be the key that is tested, so this comes before everything else
             if !key.again {
@@ -366,14 +353,29 @@ impl App {
             }
             return;
         }
+        let asked = !self.control.running() && self.dialog.as_ref().is_some_and(Dialog::is_question);
+        if key.code == self.control.hotkey.code && !key.down {
+            self.let_go_here();
+        }
         let hotkey = &self.control.hotkey;
-        if key.code == hotkey.code && (hotkey.lone() || key.mods == hotkey.mods) && (self.control.running() || !matches!(self.dialog, Some(Dialog::Hotkey(_) | Dialog::Press(..)))) {
+        if !asked && key.code == hotkey.code && (hotkey.lone() || key.mods == hotkey.mods) {
+            if self.types_hotkey() {
+                // it is a letter of the name that is typed just now
+            } else {
+                if key.down && !key.again {
+                    self.pressed_here();
+                }
+                return;
+            }
+        }
+        let switch = self.profiles.all.iter().find(|one| one.key.as_ref().is_some_and(|own| own.code == key.code && (own.lone() || key.mods == own.mods))).map(|one| one.number);
+        if let Some(number) = switch.filter(|_| !asked && !matches!(self.dialog, Some(Dialog::Name(..)))) {
             if key.down && !key.again {
-                self.pressed_here();
+                self.change_to(number);
             }
             return;
         }
-        if skips || self.answer(&key) || !key.down {
+        if self.answer(&key) || !key.down {
             return;
         }
         self.dirty = true;
@@ -405,6 +407,15 @@ impl App {
                 match sign {
                     ESCAPE => self.leave(),
                     TAB | LEFT_TAB => self.next(key.mods.has(SHIFT) || sign == LEFT_TAB),
+                    _ => self.key_for_part(&key, sign, ctrl),
+                }
+                return;
+            }
+            Some(Dialog::Name(..)) => {
+                match sign {
+                    ESCAPE => self.leave(),
+                    TAB | LEFT_TAB => self.next(key.mods.has(SHIFT) || sign == LEFT_TAB),
+                    RETURN | PAD_ENTER if self.hands.focus == Some(Id::Name) => self.take_name(),
                     _ => self.key_for_part(&key, sign, ctrl),
                 }
                 return;
@@ -468,11 +479,13 @@ impl App {
             self.step(id, steps);
             return;
         }
+        let letters = &self.theme.letters;
+        let letter = key.letter.filter(|c| !ctrl && !c.is_control() && letters.has(*c));
         let Some(field) = self.fields.get_mut(&id) else { return };
         let (select, (from, to)) = (key.mods.has(SHIFT), field.selected());
         match (sign, char::from_u32(sign)) {
-            (TO_LEFT, _) => field.move_to(if from < to && !select { from } else { field.caret.saturating_sub(1) }, select),
-            (TO_RIGHT, _) => field.move_to(if from < to && !select { to } else { field.caret + 1 }, select),
+            (TO_LEFT, _) => field.move_to(if from < to && !select { from } else { field.beside(false) }, select),
+            (TO_RIGHT, _) => field.move_to(if from < to && !select { to } else { field.beside(true) }, select),
             (HOME, _) => field.move_to(0, select),
             (END, _) => field.move_to(usize::MAX, select),
             (BACKSPACE, _) => field.erase(false),
@@ -487,8 +500,8 @@ impl App {
             }
             (_, Some('v')) if ctrl => self.window.paste(),
             _ => {
-                if let Some(digit) = key.letter.filter(|c| c.is_ascii_digit() && !ctrl) {
-                    field.insert(&digit.to_string());
+                if let Some(letter) = letter {
+                    field.insert(&letter.to_string());
                 }
             }
         }
@@ -514,8 +527,18 @@ impl App {
                 }
             }
             Wish::Set(n, value) => {
-                if let Some(field) = find(n).and_then(|id| self.fields.get_mut(&id)) {
+                if let Some(field) = find(n).and_then(|id| self.fields.get_mut(&id)).filter(|field| field.is_number()) {
                     field.set(value.clamp(0.0, 1e9) as u32);
+                    self.recount();
+                }
+            }
+            Wish::Write(n, text) => {
+                if let Some(field) = find(n).and_then(|id| self.fields.get_mut(&id)) {
+                    if let Some(most) = field.letters {
+                        *field = Field::name(&text.chars().filter(|c| !c.is_control()).take(most).collect::<String>(), most);
+                    } else if let Ok(value) = text.trim().parse::<f64>() {
+                        field.set(value.clamp(0.0, 1e9) as u32);
+                    }
                     self.recount();
                 }
             }

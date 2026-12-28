@@ -6,8 +6,6 @@ use std::collections::HashMap;
 use resvg::tiny_skia::{FillRule, Mask, PathBuilder, Transform};
 use ttf_parser::{Face, OutlineBuilder};
 
-use super::theme::Strength;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
@@ -72,13 +70,6 @@ impl Picture {
     pub fn new(w: i32, h: i32) -> Picture {
         Picture { w, h, pixels: vec![0; (w.max(0) * h.max(0)) as usize] }
     }
-
-    pub fn fill(&mut self, at: Rect, color: u32) {
-        let at = at.and(rect(0, 0, self.w, self.h));
-        for y in at.y..at.bottom() {
-            self.pixels[(y * self.w + at.x) as usize..(y * self.w + at.right()) as usize].fill(color);
-        }
-    }
 }
 
 /// c over the color below: 0xAARRGGBB, multiplied already.
@@ -127,28 +118,72 @@ impl Canvas {
         }
     }
 
-    /// Lines along the inside of the edges.
-    pub fn border(&mut self, at: Rect, thick: i32, color: u32) {
-        self.fill(rect(at.x, at.y, at.w, thick), color);
-        self.fill(rect(at.x, at.bottom() - thick, at.w, thick), color);
-        self.fill(rect(at.x, at.y + thick, thick, at.h - 2 * thick), color);
-        self.fill(rect(at.right() - thick, at.y + thick, thick, at.h - 2 * thick), color);
+    /// How solid each point of a round corner is, from the outside, which is at 0, 0. less: how much smaller the circle is, around the same middle.
+    fn corner(round: i32, less: i32, x: i32, y: i32) -> u32 {
+        let far = round as f32 - 0.5;
+        (((round - less) as f32 - (far - x as f32).hypot(far - y as f32) + 0.5).clamp(0.0, 1.0) * 255.0) as u32
     }
 
-    /// A box with round corners, for the look of the desktop.
+    /// Makes everything darker. solid: how much, up to 255.
+    pub fn shade(&mut self, at: Rect, solid: u32) {
+        let at = at.and(self.clip);
+        for y in at.y..at.bottom() {
+            for pixel in self.row(at.x, y, at.w) {
+                *pixel = over(*pixel, thinned(0, solid));
+            }
+        }
+    }
+
+    /// Only the line around a box with round corners.
+    pub fn ring(&mut self, at: Rect, round: i32, thick: i32, color: u32) {
+        let round = round.min(at.w / 2).min(at.h / 2).max(thick);
+        for y in [at.y, at.bottom() - thick] {
+            self.fill(rect(at.x + round, y, at.w - 2 * round, thick), color);
+        }
+        for x in [at.x, at.right() - thick] {
+            self.fill(rect(x, at.y + round, thick, at.h - 2 * round), color);
+        }
+        for y in 0..round {
+            for x in 0..round {
+                let solid = Self::corner(round, 0, x, y) - Self::corner(round, thick, x, y);
+                self.dots(at, x, y, color, solid);
+            }
+        }
+    }
+
+    /// A box with round corners.
     pub fn rounded(&mut self, at: Rect, round: i32, color: u32) {
         let round = round.min(at.w / 2).min(at.h / 2).max(0);
         self.fill(rect(at.x, at.y + round, at.w, at.h - 2 * round), color);
         self.fill(rect(at.x + round, at.y, at.w - 2 * round, round), color);
         self.fill(rect(at.x + round, at.bottom() - round, at.w - 2 * round, round), color);
-        let far = round as f32 - 0.5;
-        let solid = |x: i32, y: i32| ((round as f32 - (far - x as f32).hypot(far - y as f32) + 0.5).clamp(0.0, 1.0) * 255.0) as u32;
         for y in 0..round {
             for x in 0..round {
-                for (x, y, solid) in [(x, y, solid(x, y)), (at.w - 1 - x, y, solid(x, y)), (x, at.h - 1 - y, solid(x, y)), (at.w - 1 - x, at.h - 1 - y, solid(x, y))] {
-                    self.dot(at.x + x, at.y + y, color, solid);
+                self.dots(at, x, y, color, Self::corner(round, 0, x, y));
+            }
+        }
+    }
+
+    /// Cuts the corners off the whole picture, so that what is behind the window shows there.
+    pub fn cut(&mut self, round: i32) {
+        let (w, h) = (self.w, self.h);
+        for y in 0..round.min(h / 2) {
+            for x in 0..round.min(w / 2) {
+                let solid = Self::corner(round, 0, x, y);
+                for (x, y) in [(x, y), (w - 1 - x, y), (x, h - 1 - y), (w - 1 - x, h - 1 - y)] {
+                    if solid < 255 && self.clip.has(x, y) {
+                        let pixel = &mut self.pixels[(y * w + x) as usize];
+                        *pixel = thinned(*pixel, solid);
+                    }
                 }
             }
+        }
+    }
+
+    /// The same dot in all four corners.
+    fn dots(&mut self, at: Rect, x: i32, y: i32, color: u32, solid: u32) {
+        for (x, y) in [(x, y), (at.w - 1 - x, y), (x, at.h - 1 - y), (at.w - 1 - x, at.h - 1 - y)] {
+            self.dot(at.x + x, at.y + y, color, solid);
         }
     }
 
@@ -159,18 +194,18 @@ impl Canvas {
         }
     }
 
-    /// The sign in a box that is ticked.
-    pub fn tick(&mut self, at: Rect, color: u32) {
+    /// Lines from one point to the next, with round ends. The points are parts of the side of this square, and so is how thick the lines are.
+    pub fn stroke(&mut self, at: Rect, lines: &[&[(f32, f32)]], thick: f32, color: u32) {
         let side = at.w as f32;
-        let [a, b, c] = [(0.22, 0.52), (0.42, 0.72), (0.78, 0.30)].map(|(x, y)| (x * side, y * side));
         let far = |(px, py): (f32, f32), (ax, ay): (f32, f32), (bx, by): (f32, f32)| {
             let along = (((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / ((bx - ax).powi(2) + (by - ay).powi(2))).clamp(0.0, 1.0);
             (px - ax - along * (bx - ax)).hypot(py - ay - along * (by - ay))
         };
         for y in 0..at.h {
             for x in 0..at.w {
-                let here = (x as f32 + 0.5, y as f32 + 0.5);
-                let solid = (side * 0.065 + 0.5 - far(here, a, b).min(far(here, b, c))).clamp(0.0, 1.0);
+                let here = ((x as f32 + 0.5) / side, (y as f32 + 0.5) / side);
+                let least = lines.iter().flat_map(|line| line.windows(2)).map(|ends| far(here, ends[0], ends[1])).fold(f32::MAX, f32::min);
+                let solid = ((thick / 2.0 - least) * side + 0.5).clamp(0.0, 1.0);
                 if solid > 0.0 {
                     self.dot(at.x + x, at.y + y, color, (solid * 255.0) as u32);
                 }
@@ -224,7 +259,7 @@ struct Glyph {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Style {
     Text,
-    /// Heavier, where the font has that. In the retro font it's the same, only brighter.
+    /// Heavier, where the font has that.
     Title,
     /// Large and heavy.
     Big,
@@ -263,11 +298,10 @@ impl Cut {
     }
 }
 
-/// The font of the look. That of the old screen has letters that are all as wide, and whole pixels for each of them.
+/// The font of the look.
 pub struct Letters {
     /// The usual one, and the heavier one.
     cuts: [Cut; 2],
-    grid: bool,
     drawn: RefCell<HashMap<(char, i32, usize, i32), Glyph>>,
 }
 
@@ -310,23 +344,18 @@ impl OutlineBuilder for Outline {
     }
 }
 
-static FONT: &[u8] = include_bytes!("../../assets/fonts/VT323-Regular.ttf");
+static OWN: [(&[u8], u32); 2] = [(include_bytes!("../../assets/fonts/Inter-Regular.otf"), 0), (include_bytes!("../../assets/fonts/Inter-SemiBold.otf"), 0)];
 
 impl Letters {
-    pub fn retro() -> Letters {
-        let cut = || Cut::new(FONT, 0, 400.0).expect("the font in the program is whole");
-        Letters { cuts: [cut(), cut()], grid: true, drawn: RefCell::default() }
+    /// The font in the program, for a system that has none.
+    pub fn own() -> Letters {
+        Letters::new(OWN).expect("the font in the program is whole")
     }
 
-    /// The font of the desktop: the bytes of the files, and which font in each. None: they can't be used.
-    pub fn plain(files: [(&'static [u8], u32); 2]) -> Option<Letters> {
+    /// The bytes of the files, and which font in each. None: they can't be used.
+    pub fn new(files: [(&'static [u8], u32); 2]) -> Option<Letters> {
         let [(usual, n), (heavy, m)] = files;
-        Some(Letters { cuts: [Cut::new(usual, n, 400.0)?, Cut::new(heavy, m, 600.0)?], grid: false, drawn: RefCell::default() })
-    }
-
-    /// Whether it's the font of the old screen.
-    pub fn is_retro(&self) -> bool {
-        self.grid
+        Some(Letters { cuts: [Cut::new(usual, n, 400.0)?, Cut::new(heavy, m, 600.0)?], drawn: RefCell::default() })
     }
 
     /// Whether the font has this letter.
@@ -340,14 +369,9 @@ impl Letters {
         size * (cut.high() / cut.face.units_per_em() as f32) as f64
     }
 
-    /// How wide every letter of the retro font is.
-    fn step(size: i32) -> i32 {
-        (size * 2 + 2) / 5
-    }
-
     /// size: the height of a line, here and below.
     pub fn letter(&self, letter: char, size: i32, style: Style) -> f32 {
-        if self.grid { Self::step(size) as f32 } else { self.cuts[(style != Style::Text) as usize].width(letter) * size as f32 }
+        self.cuts[(style != Style::Text) as usize].width(letter) * size as f32
     }
 
     fn sum(&self, text: &str, size: i32, style: Style) -> f32 {
@@ -363,18 +387,16 @@ impl Letters {
         let face = &self.cuts[cut].face;
         let scale = size as f32 / self.cuts[cut].high();
         let own = self.cuts[cut].width(letter) * size as f32;
-        let left = if self.grid { 0 } else { size / 6 + 1 };
-        let (w, h) = (if self.grid { Self::step(size) } else { own.ceil() as i32 + 1 + 2 * left }, size);
+        let left = size / 6 + 1;
+        let (w, h) = (own.ceil() as i32 + 1 + 2 * left, size);
         let empty = Glyph { left: -left, w, h, solid: vec![0; (w * h) as usize] };
         let mut outline = Outline { path: PathBuilder::new(), scale, left: left as f32 + part as f32 / 4.0, base: (face.ascender() as f32 * scale).round() };
         let Some(glyph) = face.glyph_index(letter).or_else(|| face.glyph_index('?')) else { return empty };
         if face.outline_glyph(glyph, &mut outline).is_none() {
             return empty;
         }
-        // Stretched a little, so that every letter of the retro font fills the whole pixels it has
-        let wide = if self.grid && own > 0.0 { w as f32 / own } else { 1.0 };
         let (Some(path), Some(mut mask)) = (outline.path.finish(), Mask::new(w as u32, h as u32)) else { return empty };
-        mask.fill_path(&path, FillRule::Winding, true, Transform::from_scale(wide, 1.0));
+        mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
         Glyph { solid: mask.data().to_vec(), ..empty }
     }
 
@@ -389,64 +411,10 @@ impl Letters {
                 continue;
             }
             let quarters = (start * 4.0).round() as i32;
-            let (whole, part) = if self.grid { (start as i32, 0) } else { (quarters.div_euclid(4), quarters.rem_euclid(4)) };
+            let (whole, part) = (quarters.div_euclid(4), quarters.rem_euclid(4));
             let glyph = drawn.entry((letter, size, cut, part)).or_insert_with(|| self.draw(letter, size, cut, part));
             canvas.shape(glyph, whole + glyph.left, y, color);
         }
-    }
-}
-
-/// Scan lines, a glow in the middle and dark corners over the whole window. It is drawn once, in real pixels, so the lines stay even at every scale.
-/// The screen is almost black, so dark lines alone would only show on text: the rows between them get a little light as well.
-#[derive(Default)]
-pub struct Glass {
-    made_for: Option<(i32, i32, i32, u32, Strength)>,
-    pixels: Vec<u32>,
-}
-
-impl Glass {
-    /// thick: the height of a scan line. light: the color of the text.
-    pub fn lay_over(&mut self, canvas: &mut Canvas, strength: Strength, thick: i32, light: u32) {
-        let key = Some((canvas.w, canvas.h, thick, light, strength));
-        if self.made_for != key {
-            self.made_for = key;
-            self.pixels = Self::draw(canvas.w, canvas.h, strength, thick, light);
-        }
-        let at = canvas.clip;
-        for y in at.y..at.bottom() {
-            let from = (y * canvas.w + at.x) as usize;
-            let source = &self.pixels[from..from + at.w as usize];
-            for (below, c) in canvas.pixels[from..from + at.w as usize].iter_mut().zip(source) {
-                *below = over(*below, *c);
-            }
-        }
-    }
-
-    fn draw(w: i32, h: i32, (glow, dark, corner): Strength, thick: i32, light: u32) -> Vec<u32> {
-        let mut pixels = Vec::with_capacity((w * h) as usize);
-        let (cx, cy) = ((w - 1) as f32 / 2.0, (h - 1) as f32 / 2.0);
-        let reach = ((w * w + h * h) as f32).sqrt() / 2.0;
-        let color = [light >> 16 & 0xff, light >> 8 & 0xff, light & 0xff].map(|c| c as f32);
-        for y in 0..h {
-            let lit = (y / thick) % 2 == 0;
-            let dy = (y as f32 - cy) / reach;
-            for x in 0..w {
-                let dx = (x as f32 - cx) / reach;
-                let far = (dx * dx + dy * dy).sqrt();
-                // one after the other: how much light, and how much of what is below is left
-                let (mut shine, mut left) = if lit { (glow / 255.0, 1.0 - glow / 255.0) } else { (0.0, 1.0 - dark / 255.0) };
-                let bulge = glow / 255.0 * (1.0 - far / 0.75).max(0.0);
-                shine = shine * (1.0 - bulge) + bulge;
-                left *= 1.0 - bulge;
-                let shade = corner / 255.0 * ((far - 0.72) / 0.28).clamp(0.0, 1.0);
-                shine *= 1.0 - shade;
-                left *= 1.0 - shade;
-                let solid = ((1.0 - left) * 255.0).round() as u32;
-                let part = |n: usize| ((color[n] * shine).round() as u32).min(solid);
-                pixels.push(solid << 24 | part(0) << 16 | part(1) << 8 | part(2));
-            }
-        }
-        pixels
     }
 }
 
@@ -481,35 +449,38 @@ mod tests {
     }
 
     #[test]
+    fn cut_corners_are_empty_and_everything_else_stays() {
+        let mut canvas = Canvas::new(20, 20);
+        canvas.fill(canvas.whole(), 0xffffff);
+        canvas.cut(6);
+        let at = |x: i32, y: i32| canvas.pixels[(y * 20 + x) as usize];
+        assert_eq!([at(0, 0), at(19, 0), at(0, 19), at(19, 19)], [0; 4]);
+        assert_eq!((at(10, 0), at(0, 10), at(5, 5)), (0xffff_ffff, 0xffff_ffff, 0xffff_ffff));
+        assert!(canvas.pixels.iter().all(|p| (p & 0xff) <= p >> 24), "a color is brighter than it can be");
+    }
+
+    #[test]
     fn what_is_beside_the_part_to_draw_is_left_out() {
-        let (font, mut canvas) = (Letters::retro(), Canvas::new(300, 40));
+        let (font, mut canvas) = (Letters::own(), Canvas::new(300, 40));
         for clip in [rect(100, 0, 1, 40), rect(100, 39, 200, 1), rect(0, 0, 3, 3), rect(299, 0, 1, 40)] {
             canvas.clip = clip;
             for x in -60..360 {
-                font.write(&mut canvas, "Wide", (x, 10), 20, Style::Text, 0xffffff);
+                for style in [Style::Text, Style::Title, Style::Big] {
+                    font.write(&mut canvas, "Wide fjÅ", (x, 10), 20, style, 0xffffff);
+                }
                 canvas.picture(&Picture::new(9, 9), x, 35);
                 canvas.rounded(rect(x, 5, 30, 30), 6, 0xffffff);
-                canvas.tick(rect(x, 5, 30, 30), 0xffffff);
+                canvas.stroke(rect(x, 5, 30, 30), &[&[(0.2, 0.2), (0.8, 0.8)]], 0.1, 0xffffff);
             }
         }
-        if let Some(font) = desktop_font() {
-            canvas.clip = rect(100, 0, 1, 40);
-            for (n, style) in (-60..360).flat_map(|x| [(x, Style::Text), (x, Style::Title), (x, Style::Big)]) {
-                font.write(&mut canvas, "Wide fjÅ", (n, 3), 20, style, 0xffffff);
-            }
-        }
-    }
-
-    /// The retro font, used as if it were one of the desktop, whose letters have widths of their own.
-    fn desktop_font() -> Option<Letters> {
-        Letters::plain([(FONT, 0), (FONT, 0)])
     }
 
     #[test]
     fn letters_are_drawn_inside_of_the_canvas_only() {
-        let (font, mut canvas) = (Letters::retro(), Canvas::new(40, 30));
-        font.write(&mut canvas, "Ag|█", (-3, 20), 20, Style::Text, 0xffffff);
-        assert_eq!(font.width("Ag|█", 20, Style::Text), 32);
+        let (font, mut canvas) = (Letters::own(), Canvas::new(40, 30));
+        font.write(&mut canvas, "Ag|M", (-3, 20), 20, Style::Text, 0xffffff);
+        let wide = ["Ag|M", "A", "g|M"].map(|text| font.width(text, 20, Style::Text));
+        assert!((30..50).contains(&wide[0]) && (0..2).contains(&(wide[1] + wide[2] - wide[0])), "{wide:?}");
         assert!(canvas.pixels.contains(&0xffff_ffff) && canvas.pixels.iter().all(|p| p >> 24 == 0xff));
     }
 }

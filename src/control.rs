@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::base::{Msg, Post, Res, Trouble, failed, hold};
-use crate::clicks::{Ask, Mouse, Plan, Progress, Run, SharedMouse, Turns};
-use crate::codes::LEFT;
-use crate::hotkey::{Hotkey, shown};
-use crate::kde::KdeKey;
+use crate::clicks::{Ask, How, Mouse, Plan, Progress, Run, SharedMouse, Turns};
+use crate::codes::Mods;
+use crate::hotkey::{Hotkey, Stroke, Wanted, shown};
+use crate::kde::{Action, KdeKey};
 use crate::keyboards::{self, KeyboardKey};
 use crate::menu_entry;
 use crate::portal::{PortalKey, PortalMouse};
@@ -23,6 +23,7 @@ use crate::{access, logs, uinput, x11};
 const SETUP: &str = later!("Set-up is needed first.");
 const LATE: Duration = Duration::from_millis(700); // so much later than the first way, another one may tell of the same press
 const REPORT: Duration = Duration::from_secs(5); // between two looks whether the report has changed
+const BESIDE: &str = "kde-key-beside"; // in the settings, while KDE listens for the hotkey with more modifiers than its own
 const AGAIN: [u64; 4] = [2, 5, 15, 60]; // seconds after which a way that was lost is tried again
 
 type Then = Box<dyn FnOnce(&mut Control) + Send>;
@@ -31,20 +32,70 @@ fn nothing() -> Then {
     Box::new(|_| {})
 }
 
-/// The presses of the last moment, and on which ways each of them was heard. Several ways listen at once, and one press must not count twice.
+fn wanted(hotkey: &Hotkey, switching: &[Switching]) -> Vec<Wanted> {
+    std::iter::once(hotkey.wanted(0)).chain(switching.iter().map(|one| one.key.wanted(one.what))).collect()
+}
+
+/// The presses of the last moment, what each of them is for, and on which ways it was heard. Several ways listen at once, and one press must not count twice.
 #[derive(Default)]
-struct Heard(Vec<(Instant, Vec<Way>)>);
+struct Heard(Vec<(Instant, u32, Vec<Way>)>);
 
 impl Heard {
     /// Whether this is a new press, and not one that another way has told of already.
-    fn fresh(&mut self, way: Way, now: Instant) -> bool {
-        self.0.retain(|(then, _)| now.saturating_duration_since(*then) < LATE);
-        if let Some((_, by)) = self.0.iter_mut().find(|(_, by)| !by.contains(&way)) {
+    fn fresh(&mut self, what: u32, way: Way, now: Instant) -> bool {
+        self.0.retain(|(then, ..)| now.saturating_duration_since(*then) < LATE);
+        if let Some((.., by)) = self.0.iter_mut().find(|(_, other, by)| *other == what && !by.contains(&way)) {
             by.push(way);
             return false;
         }
-        self.0.push((now, vec![way]));
+        self.0.push((now, what, vec![way]));
         true
+    }
+}
+
+/// Which way tells of the key how surely. The surest of those on which it is down decides when it was let go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Sure {
+    /// The desktop, which may say so when another key was let go.
+    Hardly,
+    /// The X server on Wayland. It also says so when another window gets the keyboard.
+    Mostly,
+    Fully,
+}
+
+/// Where the hotkey is held down just now, for clicks that go on only as long as it is.
+#[derive(Default)]
+struct Held {
+    /// The clicks do that.
+    on: bool,
+    /// On which ways it is down. No way: in our own window.
+    by: Vec<(Option<Way>, Sure)>,
+}
+
+impl Held {
+    /// fresh: no other way has told of this press. Says whether the clicks are to go on (true) or to end (false), if this changes that.
+    fn stroke(&mut self, way: Option<Way>, sure: Sure, stroke: Stroke, fresh: bool) -> Option<bool> {
+        let place = self.by.iter().position(|(one, _)| *one == way);
+        match (stroke, place) {
+            (Stroke::Up, None) => None,
+            (Stroke::Up, Some(place)) => {
+                self.by.remove(place);
+                let over = self.by.iter().all(|(_, other)| *other <= sure);
+                over.then(|| self.by.clear()).map(|()| false)
+            }
+            (Stroke::Still, _) if !self.by.is_empty() => None,
+            _ => {
+                if place.is_none() {
+                    self.by.push((way, sure));
+                }
+                (fresh || stroke == Stroke::Still).then_some(true)
+            }
+        }
+    }
+
+    /// This way tells nothing any more.
+    fn without(&mut self, way: Way) -> Option<bool> {
+        self.stroke(Some(way), Sure::Fully, Stroke::Up, false)
     }
 }
 
@@ -53,20 +104,48 @@ struct Presses {
     post: Post,
     run: Mutex<Option<Arc<Progress>>>,
     heard: Mutex<Heard>,
+    held: Mutex<Held>,
 }
 
 impl Presses {
-    fn press(&self, way: Way) {
-        let fresh = hold(&self.heard).fresh(way, Instant::now());
+    fn stroke(&self, way: Way, sure: Sure, stroke: Stroke) {
+        let fresh = stroke == Stroke::Down && hold(&self.heard).fresh(0, way, Instant::now());
         let run = hold(&self.run).clone(); // before the window hears of it, because it may start a new one at once
-        self.post.send(Msg::Pressed(way, fresh)); // before the end, so that the window learns of the key first
-        if let Some(run) = run.filter(|_| fresh) {
+        if stroke == Stroke::Down {
+            self.post.send(Msg::Pressed(way, fresh)); // before the end, so that the window learns of the key first
+        }
+        let mut held = hold(&self.held);
+        if held.on {
+            let change = held.stroke(Some(way), sure, stroke, fresh);
+            drop(held);
+            self.change(change, run);
+        } else if let Some(run) = run.filter(|_| fresh) {
             run.halt.set();
         }
     }
+
+    fn change(&self, change: Option<bool>, run: Option<Arc<Progress>>) {
+        if let Some(down) = change {
+            if let Some(run) = run.filter(|_| !down) {
+                run.halt.set();
+            }
+            self.post.send(Msg::Held(down));
+        }
+    }
+
+    /// The key is down, or was let go, in our own window, while nothing else hears it.
+    fn here(&self, stroke: Stroke) {
+        let change = hold(&self.held).stroke(None, Sure::Fully, stroke, true);
+        self.change(change, hold(&self.run).clone());
+    }
+
+    fn without(&self, way: Way) {
+        let change = hold(&self.held).without(way);
+        self.change(change, hold(&self.run).clone());
+    }
 }
 
-/// Something that listens for the hotkey, for as long as it is kept.
+/// Something that listens for the hotkey, or for that of a profile, for as long as it is kept.
 enum Listener {
     X11(#[allow(dead_code)] Grab),
     Kde(KdeKey),
@@ -91,14 +170,19 @@ impl Key {
         }
     }
 
-    /// Listens for another key from now on. No: this way has to be opened anew for that.
-    fn change(&self, to: &Hotkey) -> bool {
+    /// Listens for these from now on. No: this way has to be opened anew for another hotkey.
+    fn change(&self, to: &[Wanted]) -> bool {
         match &self.by {
-            Listener::Keyboard(by) => by.change(to.code, to.mods),
-            Listener::Ear(by) => by.change(to.code, to.mods),
+            Listener::Keyboard(by) => by.change(to.to_vec()),
+            Listener::Ear(by) => by.change(to.to_vec()),
             _ => return false,
         }
         true
+    }
+
+    /// Whether it says without fail when the hotkey is let go, in every window.
+    fn tells_up(&self) -> bool {
+        self.everywhere() && matches!(self.by, Listener::X11(_) | Listener::Keyboard(_) | Listener::Ear(_))
     }
 
     /// Whether it hears the key in every window, as far as that depends on this way.
@@ -125,6 +209,34 @@ impl Key {
     }
 }
 
+/// The key that switches to a profile, and what listens for it alone. The ways that listen for several keys at once do that as well.
+struct Switch {
+    key: Hotkey,
+    what: u32,
+    by: Res<Key>,
+}
+
+/// What a profile has as its hotkey: its number, its name and the key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Switching {
+    pub what: u32,
+    pub name: String,
+    pub key: Hotkey,
+}
+
+/// What gets in the way of clicks that go on only while the hotkey is held down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hitch {
+    /// The desktop never says that the key was let go.
+    Silent,
+    /// It says so as soon as the app lets go of a key itself.
+    OwnKeys,
+    /// It says so when the user lets go of any other key.
+    OtherKeys,
+    /// It doesn't say so if Ctrl, Shift, Alt or Super is let go first.
+    ModsFirst,
+}
+
 pub struct Control {
     pub kept: SharedKept,
     /// None while it is looked at.
@@ -134,6 +246,11 @@ pub struct Control {
     key: Option<Key>,
     /// What listens in addition, all at once. A single way that fails without a word would leave the hotkey dead.
     more: Vec<Key>,
+    /// The profiles that have a key, and what listens for one of them alone.
+    switching: Vec<Switching>,
+    switches: Vec<Switch>,
+    /// These are being opened just now.
+    opening: bool,
     /// Ways that said they listen, and didn't hear the key.
     dead: Vec<Way>,
     /// When a way that was lost is tried again, and how often that was done.
@@ -158,9 +275,12 @@ pub struct Control {
     pub asking: bool,
     /// They were asked for the hotkey since the app was opened.
     key_asked: bool,
-    /// What gets pressed, keys or mouse buttons.
+    /// What gets pressed, keys or mouse buttons, and how.
     pub output: Turns,
+    pub how: How,
     pub run: Option<Run>,
+    /// The run was wanted from outside, such as by a key of the user's desktop for --toggle. That can end it, too.
+    pub called: bool,
     /// How many clicks the run before made.
     pub last: u64,
     blocked: Ask,
@@ -180,6 +300,7 @@ type Opened<T> = (Option<T>, Option<Trouble>);
 struct Opener {
     kept: SharedKept,
     hotkey: Hotkey,
+    switching: Vec<Switching>,
     output: Turns,
     desktop: String,
     wayland: bool,
@@ -270,14 +391,14 @@ impl Opener {
                 self.show_ourselves();
                 let open = |token: &str| PortalMouse::new(token, |new| hold(&self.kept).set("portal-token", new));
                 let mut mouse = open(&token)?;
-                if !mouse.prepare(self.output) && !token.is_empty() && self.ask {
+                if !mouse.prepare(&self.output) && !token.is_empty() && self.ask {
                     drop(mouse); // the desktop has allowed the mouse alone
                     mouse = open("")?;
                 }
                 Box::new(mouse)
             }
         };
-        if !mouse.prepare(self.output) {
+        if !mouse.prepare(&self.output) {
             return failed(say!("{way}: this can press mouse buttons here, but no keys.", way = way.name()));
         }
         Ok(Some((way, Arc::new(Mutex::new(mouse)))))
@@ -288,36 +409,82 @@ impl Opener {
         if way == Way::Keyboard && !keyboards::allowed() { Ok(None) } else { self.listen(way) }
     }
 
-    fn listen(&self, way: Way) -> Res<Option<Key>> {
+    /// All keys to listen for, on a way that can do that at once.
+    fn wanted(&self) -> Vec<Wanted> {
+        wanted(&self.hotkey, &self.switching)
+    }
+
+    fn number() -> u64 {
         static NUMBER: AtomicU64 = AtomicU64::new(1);
-        let id = NUMBER.fetch_add(1, Ordering::Relaxed);
-        let key = &self.hotkey;
-        let pressed = || {
-            let presses = self.presses.clone();
-            move || {
-                if way != Way::X11 && hold(&presses.run).is_none() {
-                    x11::wait_for_keyboard(); // the clicks begin with this
+        NUMBER.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn lost(&self, id: u64) -> impl Fn() + Send + 'static {
+        let post = self.presses.post.clone();
+        move || post.send(Msg::KeyLost(id))
+    }
+
+    fn changed(&self) -> impl Fn() + Send + 'static {
+        let post = self.presses.post.clone();
+        move || post.send(Msg::KeyChanged)
+    }
+
+    /// Does what the hotkey or that of a profile is for, whichever it was.
+    fn heard(&self, way: Way) -> impl Fn(u32, Stroke) + Send + 'static {
+        let presses = self.presses.clone();
+        let sure = match way {
+            Way::Kde | Way::Portal => Sure::Hardly,
+            Way::Ear if self.wayland => Sure::Mostly,
+            _ => Sure::Fully,
+        };
+        move |what, stroke| {
+            if what > 0 {
+                if stroke == Stroke::Down && hold(&presses.heard).fresh(what, way, Instant::now()) {
+                    presses.post.send(Msg::Switch(what));
                 }
-                presses.press(way);
+                return;
             }
+            if stroke == Stroke::Down && way != Way::X11 && hold(&presses.run).is_none() {
+                x11::wait_for_keyboard(); // the clicks begin with this
+            }
+            presses.stroke(way, sure, stroke);
+        }
+    }
+
+    /// Listens for the key of a profile alone.
+    fn switch(&self, way: Way, one: &Switching) -> Res<Key> {
+        let (id, heard, what) = (Self::number(), self.heard(way), one.what);
+        let heard = move |stroke| heard(what, stroke);
+        let by = if way == Way::Kde {
+            let (name, trigger) = (format!("kde-key-{what}"), one.key.trigger());
+            let keep = hold(&self.kept).get(&name) == trigger;
+            let all: Vec<u32> = self.switching.iter().map(|one| one.what).collect();
+            let key = KdeKey::new(&one.key, Action::switch(what, &one.name), &all, keep, heard, self.lost(id), self.changed())?;
+            hold(&self.kept).set(&name, &trigger);
+            Listener::Kde(key)
+        } else {
+            Listener::X11(Grab::new(one.key.code, one.key.mods, heard)?)
         };
-        let post = || self.presses.post.clone();
-        let lost = || {
-            let post = post();
-            move || post.send(Msg::KeyLost(id))
+        Ok(Key { id, way, by })
+    }
+
+    fn listen(&self, way: Way) -> Res<Option<Key>> {
+        let (id, key, trigger, heard) = (Self::number(), &self.hotkey, self.hotkey.trigger(), self.heard(way));
+        let toggle = || {
+            let heard = self.heard(way);
+            move |stroke| heard(0, stroke)
         };
-        let changed = || {
-            let post = post();
-            move || post.send(Msg::KeyChanged)
-        };
-        let trigger = key.trigger();
         let by = match way {
-            Way::X11 => Listener::X11(Grab::new(key.code, key.mods, pressed())?),
-            Way::Ear => Listener::Ear(Ear::new(key.code, key.mods, self.wayland, pressed(), lost())?),
-            Way::Keyboard => Listener::Keyboard(KeyboardKey::new(key.code, key.mods, pressed(), lost(), changed())?),
+            Way::X11 => Listener::X11(Grab::new(key.code, key.mods, toggle())?),
+            Way::Ear => Listener::Ear(Ear::new(self.wanted(), self.wayland, heard, self.lost(id))?),
+            Way::Keyboard => Listener::Keyboard(KeyboardKey::new(self.wanted(), heard, self.lost(id), self.changed())?),
             Way::Kde => {
-                let keep = hold(&self.kept).get("kde-key") == trigger;
-                let one = KdeKey::new(key, keep, pressed(), lost(), changed())?;
+                let mut kept = hold(&self.kept);
+                let keep = kept.get("kde-key") == trigger && kept.get(BESIDE).is_empty();
+                kept.forget(BESIDE);
+                drop(kept);
+                let all: Vec<u32> = self.switching.iter().map(|one| one.what).collect();
+                let one = KdeKey::new(key, Action::toggle(), &all, keep, toggle(), self.lost(id), self.changed())?;
                 hold(&self.kept).set("kde-key", &trigger);
                 Listener::Kde(one)
             }
@@ -327,7 +494,7 @@ impl Opener {
                 }
                 self.show_ourselves();
                 let turn = hold(&self.kept).number("portal-turn", 0);
-                let open = |turn: i64| PortalKey::new(&trigger, turn, pressed(), lost(), changed());
+                let open = |turn: i64| PortalKey::new(&trigger, turn, toggle(), self.lost(id), self.changed());
                 let mut one = open(turn)?;
                 if self.ask && one.words().is_empty() && self.desktop.to_uppercase().contains("KDE") {
                     // KDE keeps a no, or a closed question, as "this has no key", and never asks about it again. So it gets a new one to ask about
@@ -353,6 +520,9 @@ impl Control {
             mouse: None,
             key: None,
             more: vec![],
+            switching: vec![],
+            switches: vec![],
+            opening: false,
             dead: vec![],
             again: None,
             tries: 0,
@@ -367,13 +537,15 @@ impl Control {
             anew: false,
             asking: false,
             key_asked: false,
-            output: Turns { first: LEFT, second: None },
+            output: Turns::new(vec![]),
+            how: How::Once,
             run: None,
+            called: false,
             last: 0,
             blocked,
             behind,
             hotkey,
-            presses: Arc::new(Presses { post: post.clone(), run: Mutex::new(None), heard: Mutex::default() }),
+            presses: Arc::new(Presses { post: post.clone(), run: Mutex::new(None), heard: Mutex::default(), held: Mutex::default() }),
             post,
             failures: vec![],
             runs: 0,
@@ -458,13 +630,16 @@ impl Control {
     }
 
     pub fn set_hotkey(&mut self, key: Hotkey) {
+        self.stop(); // what it holds down could keep the new key from being heard, and the key of before won't be let go
+        hold(&self.presses.held).by.clear();
         hold(&self.kept).set("hotkey", key.dump());
         self.hotkey = key;
         self.dead.clear();
         self.heard.clear();
         self.heard_by = None;
-        self.more.retain(|one| one.change(&self.hotkey));
-        if !self.key.as_ref().is_some_and(|one| one.change(&self.hotkey)) {
+        let all = self.wanted();
+        self.more.retain(|one| one.change(&all));
+        if !self.key.as_ref().is_some_and(|one| one.change(&all)) {
             self.drop_key();
             self.anew = self.job;
             self.set_up(true, true, nothing());
@@ -485,9 +660,129 @@ impl Control {
     }
 
     fn drop_key(&mut self) {
-        self.key = None;
+        if let Some(key) = self.key.take() {
+            self.presses.without(key.way);
+        }
         self.key_error.clear();
         self.deaf = false;
+    }
+
+    /// Ends these of the ways that listen in addition. The hotkey counts as let go on them.
+    fn drop_more(&mut self, which: impl Fn(&Key) -> bool) -> bool {
+        let gone: Vec<Key> = self.more.extract_if(.., |one| which(one)).collect();
+        gone.iter().for_each(|key| self.presses.without(key.way));
+        !gone.is_empty()
+    }
+
+    fn wanted(&self) -> Vec<Wanted> {
+        wanted(&self.hotkey, &self.switching)
+    }
+
+    // ---- the hotkeys of the profiles ----
+
+    /// Listens for these from now on.
+    pub fn set_switches(&mut self, to: Vec<Switching>) {
+        if self.switching == to {
+            return;
+        }
+        for gone in self.switching.iter().filter(|old| to.iter().all(|new| new.what != old.what)) {
+            hold(&self.kept).forget(&format!("kde-key-{}", gone.what));
+        }
+        self.switching = to;
+        let all = self.wanted();
+        for one in self.key.iter().chain(&self.more) {
+            one.change(&all);
+        }
+        for old in self.switches.extract_if(.., |old| !self.switching.iter().any(|new| new.what == old.what && new.key == old.key)) {
+            if let (Ok(Key { by: Listener::Kde(key), .. }), true) = (&old.by, self.switching.iter().all(|new| new.what != old.what)) {
+                key.forget();
+            }
+        }
+        self.open_switches();
+    }
+
+    /// The way on which each key needs something that listens for it alone. None: another one hears them all.
+    fn switch_way(&self) -> Option<Way> {
+        let single = self.there(false).iter().copied().find(|way| matches!(way, Way::X11 | Way::Kde));
+        single.filter(|_| self.key.as_ref().is_some_and(|key| key.way != Way::Keyboard))
+    }
+
+    /// Opens what is missing, in a thread of its own, because the desktop may take its time.
+    fn open_switches(&mut self) {
+        let Some(way) = self.switch_way().filter(|_| !self.opening) else { return };
+        let missing: Vec<Switching> = self.switching.iter().filter(|new| self.switches.iter().all(|old| old.what != new.what)).cloned().collect();
+        if missing.is_empty() {
+            return;
+        }
+        self.opening = true;
+        let (opener, post) = (self.opener(false), self.post.clone());
+        std::thread::spawn(move || {
+            let open = |one: Switching| Switch { by: opener.switch(way, &one), what: one.what, key: one.key };
+            let found: Vec<Switch> = missing.into_iter().map(open).collect();
+            post.send(Msg::Done(Box::new(move |c| {
+                c.opening = false;
+                let wanted = |new: &Switch| c.switching.iter().any(|one| one.what == new.what && one.key == new.key);
+                let found: Vec<Switch> = found.into_iter().filter(|new| c.switch_way() == Some(way) && wanted(new)).collect();
+                c.switches.extend(found);
+                c.open_switches(); // if others were chosen meanwhile
+            })));
+        });
+    }
+
+    /// Whether the key of this profile is heard in every window, and what went wrong if it isn't.
+    pub fn switch_state(&self, what: u32) -> (bool, Words) {
+        let one = self.switches.iter().find(|one| one.what == what);
+        let whole = |key: &Key| key.everywhere() && matches!(key.by, Listener::Keyboard(_) | Listener::Ear(_));
+        let works = self.key.iter().chain(&self.more).any(whole) || self.keeps_switch(what);
+        let error = one.and_then(|one| one.by.as_ref().err()).map(|e| e.clone().words()).unwrap_or_default();
+        (works || self.opening, error)
+    }
+
+    /// Whether the desktop keeps the key of this profile for itself, so that no window gets it.
+    pub fn keeps_switch(&self, what: u32) -> bool {
+        self.switches.iter().any(|one| one.what == what && one.by.as_ref().is_ok_and(|key| key.words().is_none_or(|words| !words.is_empty())))
+    }
+
+    // ---- clicks that go on only while the hotkey is held down ----
+
+    /// Whether the clicks do that. Those that go on just now end if this changes, or it would no longer be clear what ends them.
+    pub fn set_while_down(&mut self, on: bool) {
+        if self.while_down() != on {
+            self.stop();
+            *hold(&self.presses.held) = Held { on, by: vec![] };
+        }
+    }
+
+    pub fn while_down(&self) -> bool {
+        hold(&self.presses.held).on
+    }
+
+    /// Whether the hotkey is held down just now, as far as that is known.
+    pub fn is_down(&self) -> bool {
+        !hold(&self.presses.held).by.is_empty()
+    }
+
+    /// The hotkey is down in our own window, or was let go there, and nothing else hears it.
+    pub fn key_here(&self, down: bool) {
+        self.presses.here(if down { Stroke::Down } else { Stroke::Up });
+    }
+
+    /// What gets in the way of that with the ways that listen now.
+    pub fn hitch(&self) -> Option<Hitch> {
+        let key = self.key.as_ref()?;
+        if key.tells_up() || self.more.iter().any(Key::tells_up) {
+            return None;
+        }
+        let of_kde = match &key.by {
+            Listener::Kde(key) if !key.tells_up => return Some(Hitch::Silent),
+            Listener::Kde(_) => true,
+            _ => self.system.as_ref().is_some_and(|s| s.desktop.to_uppercase().contains("KDE")),
+        };
+        if of_kde {
+            Some(if self.output.has_key() && self.how != How::Held { Hitch::OwnKeys } else { Hitch::OtherKeys })
+        } else {
+            (self.hotkey.mods != Mods(0)).then_some(Hitch::ModsFirst)
+        }
     }
 
     // ---- the app menu ----
@@ -571,8 +866,8 @@ impl Control {
             c.asking = false;
             match result {
                 Some(Ok((Some(key), _))) => {
-                    key.change(&c.hotkey);
-                    c.more.retain(|k| k.way != Way::Keyboard); // which heard only some of them
+                    key.change(&c.wanted());
+                    c.drop_more(|k| k.way == Way::Keyboard); // which heard only some of them
                     c.more.push(key);
                 }
                 Some(Ok((None, Some(e))) | Err(e)) => c.failures.push(e.words()),
@@ -584,6 +879,11 @@ impl Control {
     /// The desktop took our wish for a hotkey, but has no key for it.
     pub fn no_key_yet(&self) -> bool {
         self.key.as_ref().and_then(Key::words).is_some_and(|words| words.is_empty())
+    }
+
+    /// Whether the desktop keeps the hotkey for itself, so that no window gets it.
+    pub fn keeps_key(&self) -> bool {
+        !self.deaf && matches!(self.key_way(), Some(Way::X11 | Way::Kde | Way::Portal))
     }
 
     /// Whether the hotkey works in every window, as far as that is known.
@@ -656,7 +956,7 @@ impl Control {
     fn opener(&self, ask: bool) -> Opener {
         let desktop = self.system.as_ref().map(|s| s.desktop.clone()).unwrap_or_default();
         let wayland = self.system.as_ref().is_some_and(|s| s.wayland);
-        Opener { kept: self.kept.clone(), hotkey: self.hotkey.clone(), output: self.output, desktop, wayland, presses: self.presses.clone(), ask }
+        Opener { kept: self.kept.clone(), hotkey: self.hotkey.clone(), switching: self.switching.clone(), output: self.output.clone(), desktop, wayland, presses: self.presses.clone(), ask }
     }
 
     /// Opens the ways to click and to listen. ask: the desktop or the system may put a question to the user for it. polite: but not for a password.
@@ -684,19 +984,19 @@ impl Control {
         self.work(open, move |c, result| {
             c.asking = false;
             if let Some(((mouse, click_error), (mut key, key_error), mut more)) = result {
-                if c.hotkey != hotkey {
-                    key = key.filter(|one| one.change(&c.hotkey));
-                    more.retain(|one| one.change(&c.hotkey));
-                }
+                let all = c.wanted();
+                key = key.filter(|one| one.change(&all) || c.hotkey == hotkey);
+                more.retain(|one| one.change(&all) || c.hotkey == hotkey);
                 let words = |e: Option<Trouble>| e.map(Trouble::words).unwrap_or_default();
                 if mouse.is_some() {
                     c.mouse = mouse;
                 }
                 if key.is_some() {
+                    c.drop_key();
                     c.key = key;
-                    c.deaf = false;
                 }
-                c.more.retain(|k| Some(k.way) != c.key.as_ref().map(|main| main.way)); // the main one is at least as good
+                let main = c.key_way();
+                c.drop_more(|k| Some(k.way) == main); // the main one is at least as good
                 c.more.extend(more);
                 c.click_error = if c.mouse.is_some() { Words::default() } else { words(click_error) };
                 if c.key.is_some() {
@@ -704,6 +1004,10 @@ impl Control {
                 } else if looked {
                     c.key_error = words(key_error);
                 }
+                if c.switches.iter().any(|one| one.by.as_ref().map_or(true, |key| Some(key.way) != c.switch_way())) {
+                    c.switches.clear();
+                }
+                c.open_switches();
             } else {
                 c.click_error = later!("The set-up broke down.").into();
             }
@@ -717,9 +1021,10 @@ impl Control {
             self.key_error = later!("The keyboard was unplugged, or the desktop took the hotkey back.").into();
             self.try_again();
         }
-        let before = self.more.len();
-        self.more.retain(|k| k.id != id);
-        if self.more.len() < before {
+        let lost = self.drop_more(|k| k.id == id);
+        let before = self.switches.len();
+        self.switches.retain(|one| one.by.as_ref().map_or(true, |key| key.id != id));
+        if lost || self.switches.len() < before {
             self.try_again();
         }
     }
@@ -798,24 +1103,25 @@ impl Control {
         self.run.is_some()
     }
 
-    pub fn start(&mut self, mut plan: Plan) {
-        if self.running() || self.job {
+    /// while_down: only as long as the hotkey is held down.
+    pub fn start(&mut self, plan: Plan, while_down: bool) {
+        if self.running() || self.job || while_down && !self.is_down() {
             return;
         }
         if self.there(true).is_empty() {
-            self.failures.push(later!("No way to click was found on this system. The page SYSTEM says more.").into());
+            self.failures.push(later!("No way to click was found on this system. The page System says more.").into());
             return;
         }
-        if self.mouse.as_ref().is_some_and(|(_, m)| !hold(m).prepare(plan.turns)) {
+        if self.mouse.as_ref().is_some_and(|(_, m)| !hold(m).prepare(&plan.turns)) {
             self.drop_mouse();
         }
         if self.mouse.is_none() || self.key.is_none() && !self.there(false).is_empty() && !self.key_asked {
-            // the hotkey too, or only STOP would end the clicks
+            // the hotkey too, or only the button Stop would end the clicks
             self.key_asked = true;
             let polite = self.mouse.is_some() && self.chosen(false) != Some(Way::Keyboard);
             let then = move |c: &mut Control| {
                 if c.mouse.is_some() {
-                    c.start(plan);
+                    c.start(plan, while_down); // whoever has let go of the key to answer the question has to press it again
                 } else {
                     c.failures.push(if c.click_error.is_empty() { SETUP.into() } else { c.click_error.clone() });
                 }
@@ -823,20 +1129,69 @@ impl Control {
             self.set_up(true, polite, Box::new(then));
             return;
         }
-        let Some((_, mouse)) = &self.mouse else { return };
-        if plan.spot.is_some() && !self.listens() {
-            self.failures.push(later!("Clicking at a fixed spot takes the pointer away from you, so it needs a working hotkey to stop it.").into());
+        if let Some(why) = self.unwise(&plan, while_down) {
+            self.failures.push(why);
             return;
         }
-        if plan.interval > 0.0 {
-            plan.interval = plan.interval.max(hold(mouse).fastest() * if plan.double { 2.0 } else { 1.0 });
-        }
+        let Some((_, mouse)) = &self.mouse else { return };
         self.last = 0;
         self.runs += 1;
         logs::note(&format!("Clicks begin: {plan}"));
         let run = Run::start(self.runs, plan, mouse.clone(), self.blocked.clone(), self.behind.clone(), self.post.clone());
         *hold(&self.presses.run) = Some(run.at.clone());
         self.run = Some(run);
+    }
+
+    /// Why this can't be done with the ways that listen now, if that is so. Whatever is started has to end by the hotkey.
+    fn unwise(&self, plan: &Plan, while_down: bool) -> Option<Words> {
+        if plan.spot.is_some() && !self.listens() {
+            return Some(later!("Clicking at a fixed spot takes the pointer away from you, so it needs a working hotkey to stop it.").into());
+        }
+        if while_down {
+            let key = self.shown_key();
+            match self.hitch() {
+                Some(Hitch::Silent) => return Some(say!("This version of KDE Plasma doesn't tell when {key} is let go, so the clicks would never end. Press \"Read the keyboard too\" on the page Clicker, or choose to start and stop with the hotkey.", key = key)),
+                Some(Hitch::OwnKeys) => return Some(say!("KDE Plasma takes {key} for let go as soon as the app itself lets go of a key. Press \"Read the keyboard too\" on the page Clicker, or choose to start and stop with the hotkey.", key = key)),
+                _ => {}
+            }
+        }
+        let held = plan.how == How::Held;
+        if held && plan.turns.has_button() && !self.listens() && !self.called {
+            return Some(later!("While a mouse button is held down, no other window gets the mouse, so it needs a working hotkey to let it go.").into());
+        }
+        // one that is only pressed now and then leaves enough time for the hotkey between two presses
+        if !self.hears_beside(plan.turns.mods()) && held {
+            return Some(later!("Your desktop doesn't hear the hotkey while Ctrl, Shift, Alt or Super is held down. Press \"Read the keyboard too\" on the page Clicker, or hold down another key.").into());
+        }
+        None
+    }
+
+    /// Whether the hotkey still arrives while the app itself has these down. On KDE this sees to it.
+    fn hears_beside(&self, mods: Mods) -> bool {
+        // these look at the keys of the user alone
+        if mods == Mods(0) || self.key.iter().chain(&self.more).any(|key| key.everywhere() && matches!(key.by, Listener::Keyboard(_) | Listener::Ear(_))) {
+            return true;
+        }
+        match self.key.as_ref().map(|key| &key.by) {
+            Some(Listener::Kde(key)) => {
+                hold(&self.kept).set(BESIDE, 1);
+                let heard = key.beside(mods);
+                if !heard {
+                    hold(&self.kept).forget(BESIDE);
+                }
+                heard
+            }
+            Some(_) => false,
+            None => true, // it only works in our own window anyway, and there everything is let go
+        }
+    }
+
+    /// KDE listens for the hotkey as before.
+    fn hear_alone(&self) {
+        if let Some(Key { by: Listener::Kde(key), .. }) = &self.key {
+            key.alone();
+        }
+        hold(&self.kept).forget(BESIDE);
     }
 
     pub fn stop(&mut self) {
@@ -853,8 +1208,9 @@ impl Control {
     pub fn run_over(&mut self, id: u64, error: Words) {
         let Some(run) = self.run.take_if(|run| run.at.id == id) else { return }; // stopped by hand a moment ago
         *hold(&self.presses.run) = None;
-        self.last = run.at.made();
-        logs::note(&format!("Clicks end: {} in {:.1} s{}", self.last, run.at.lasted(), if error.is_empty() { String::new() } else { format!(". {}", error.english()) }));
+        self.hear_alone();
+        self.last = if run.at.plan.how == How::Held { 0 } else { run.at.made() };
+        logs::note(&format!("Clicks end: {} in {:.1} s{}", run.at.made(), run.at.lasted(), if error.is_empty() { String::new() } else { format!(". {}", error.english()) }));
         if !error.is_empty() {
             self.drop_mouse(); // such as a permission that was taken back
             self.click_error = error.clone();
@@ -866,6 +1222,7 @@ impl Control {
         self.stop();
         self.keep_report(true);
         self.more.clear();
+        self.switches.clear();
         self.drop_key();
         self.drop_mouse();
         hold(&self.kept).save();
@@ -879,7 +1236,7 @@ mod tests {
     #[test]
     fn one_press_counts_once_on_however_many_ways_it_comes() {
         let (mut heard, start) = (Heard::default(), Instant::now());
-        let mut press = |way, ms| heard.fresh(way, start + Duration::from_millis(ms));
+        let mut press = |way, ms| heard.fresh(0, way, start + Duration::from_millis(ms));
         assert!(press(Way::Kde, 0) && !press(Way::Ear, 2) && !press(Way::Keyboard, 400));
         // a second one soon after it, and now the other way is faster
         assert!(press(Way::Ear, 450) && !press(Way::Kde, 460) && !press(Way::Keyboard, 470));
@@ -888,5 +1245,26 @@ mod tests {
         assert!(!press(Way::Ear, 2170) && !press(Way::Ear, 2171) && !press(Way::Ear, 2172) && press(Way::Ear, 2250));
         // much later it is a new press, whoever tells of it
         assert!(press(Way::Keyboard, 5000));
+        // another key at the same time is another press
+        assert!(heard.fresh(2, Way::Ear, start + Duration::from_millis(5001)) && !heard.fresh(2, Way::Keyboard, start + Duration::from_millis(5002)));
+    }
+
+    #[test]
+    fn a_held_key_ends_with_the_surest_way_that_hears_it() {
+        let (kde, keyboard, ear) = ((Some(Way::Kde), Sure::Hardly), (Some(Way::Keyboard), Sure::Fully), (Some(Way::Ear), Sure::Mostly));
+        let mut held = Held::default();
+        let mut stroke = |(way, sure), stroke, fresh| held.stroke(way, sure, stroke, fresh);
+        // KDE alone: whatever it says goes, and a key that comes again is still down
+        assert_eq!([stroke(kde, Stroke::Down, true), stroke(kde, Stroke::Up, false), stroke(kde, Stroke::Up, false)], [Some(true), Some(false), None]);
+        assert_eq!([stroke(kde, Stroke::Still, false), stroke(kde, Stroke::Still, false), stroke(kde, Stroke::Up, false)], [Some(true), None, Some(false)]);
+        // the keyboard itself knows better
+        assert_eq!([stroke(kde, Stroke::Down, true), stroke(keyboard, Stroke::Down, false), stroke(kde, Stroke::Up, false)], [Some(true), None, None]);
+        assert_eq!([stroke(ear, Stroke::Down, false), stroke(ear, Stroke::Up, false), stroke(keyboard, Stroke::Up, false)], [None, None, Some(false)]);
+        // a way that is late tells of a press that is over
+        assert_eq!([stroke(keyboard, Stroke::Down, true), stroke(keyboard, Stroke::Up, false), stroke(kde, Stroke::Down, false)], [Some(true), Some(false), None]);
+        // one that is gone says nothing more, so what it said last doesn't count
+        stroke(keyboard, Stroke::Down, true);
+        assert_eq!([held.without(Way::Keyboard), held.without(Way::Keyboard)], [Some(false), None]);
+        assert!(held.by.is_empty());
     }
 }

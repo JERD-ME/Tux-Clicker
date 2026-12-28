@@ -15,7 +15,7 @@ use crate::BUILD;
 use crate::base::{Msg, Post};
 use crate::settings::folder as folder_of;
 
-const WISHES: [&str; 4] = ["show", "toggle", "start", "stop"];
+const WISHES: [&str; 5] = ["show", "toggle", "start", "stop", "profile"];
 const PATIENCE: Duration = Duration::from_secs(3);
 
 /// Private to the user: other accounts must not be able to talk to the window.
@@ -44,6 +44,16 @@ fn ask(words: &str) -> io::Result<(String, UnixStream)> {
 pub fn call_first(wish: &str) -> bool {
     let token: String = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default().chars().take(500).collect();
     ask(format!("{wish} {token}").trim()).is_ok_and(|(answer, _)| answer == "ok")
+}
+
+/// Wants the profile with this name. No: there is none. None: nobody heard it.
+pub fn call_profile(name: &str) -> Option<bool> {
+    let name: String = name.chars().take(100).collect();
+    match ask(format!("profile {name}").trim()).ok()?.0.as_str() {
+        "ok" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
 }
 
 /// Holds a lock file for as long as the window lives. The system drops the lock when the app ends, also after a crash.
@@ -121,15 +131,15 @@ fn answer(mut caller: UnixStream, post: &Post) -> io::Result<()> {
     caller.set_read_timeout(Some(PATIENCE))?;
     let mut words = String::new();
     (&caller).take(600).read_to_string(&mut words)?;
-    let (wish, token) = words.split_once(' ').unwrap_or((&words, ""));
+    let (wish, rest) = words.split_once(' ').unwrap_or((&words, ""));
     if wish == "version" {
         return caller.write_all(BUILD.as_bytes());
     }
     if WISHES.contains(&wish) {
         let (done, heard) = channel();
-        post.send(Msg::Call(wish.into(), token.into(), done)); // so that --stop ends when the clicks have
-        if heard.recv_timeout(PATIENCE).is_ok() {
-            caller.write_all(b"ok")?;
+        post.send(Msg::Call(wish.into(), rest.into(), done)); // so that --stop ends when the clicks have
+        if let Ok(done) = heard.recv_timeout(PATIENCE) {
+            caller.write_all(if done { b"ok" } else { b"no" })?;
         }
     }
     Ok(())
