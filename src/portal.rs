@@ -16,6 +16,7 @@ use crate::bus::{Bus, member};
 use crate::clicks::{Mouse, Turns};
 use crate::codes::is_key;
 use crate::ei::Line;
+use crate::hotkey::Stroke;
 
 pub const APP: &str = "tux-clicker"; // also the name of the menu entry, which GNOME wants to see before it lets an app choose a key
 const NAME: &str = "org.freedesktop.portal.Desktop";
@@ -219,7 +220,7 @@ impl Mouse for PortalMouse {
         0.017 // GNOME looks at its clicks once for every picture on the screen
     }
 
-    fn prepare(&mut self, turns: Turns) -> bool {
+    fn prepare(&mut self, turns: &Turns) -> bool {
         !turns.has_key() || self.allowed & KEYBOARD != 0 && self.line.as_mut().is_none_or(|line| line.has_keys())
     }
 
@@ -264,10 +265,10 @@ fn learn(shortcuts: &Shortcuts) -> String {
 impl PortalKey {
     /// trigger: such as CTRL+F6. The desktop shows it to the user, who can choose another one there. changed: they did so later.
     /// turn: another number makes it another wish, which the desktop hasn't heard yet.
-    pub fn new(trigger: &str, turn: i64, pressed: impl Fn() + Send + 'static, lost: impl Fn() + Send + 'static, changed: impl Fn() + Send + 'static) -> Res<PortalKey> {
+    pub fn new(trigger: &str, turn: i64, heard: impl Fn(Stroke) + Send + 'static, lost: impl Fn() + Send + 'static, changed: impl Fn() + Send + 'static) -> Res<PortalKey> {
         let portal = Arc::new(Portal::new()?);
         let session = portal.session(KEYS)?;
-        for news in ["Activated", "ShortcutsChanged"] {
+        for news in ["Activated", "Deactivated", "ShortcutsChanged"] {
             portal.bus.listen(&format!("type='signal',interface='{KEYS}',member='{news}',path='{PLACE}'"))?;
         }
         portal.bus.listen(&format!("type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{NAME}'"))?;
@@ -283,7 +284,8 @@ impl PortalKey {
         std::thread::Builder::new().name("hotkey".into()).spawn(move || {
             while let Ok(Some(news)) = there.bus.next(None) {
                 match member(&news).as_str() {
-                    "Activated" => pressed(),
+                    "Activated" => heard(Stroke::Down),
+                    "Deactivated" => heard(Stroke::Up),
                     "ShortcutsChanged" => {
                         if let Ok((_, shortcuts)) = news.body().deserialize::<(ObjectPath, Shortcuts)>() {
                             *hold(&said) = learn(&shortcuts);

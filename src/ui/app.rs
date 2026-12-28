@@ -5,25 +5,26 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
-use super::Id;
-use super::canvas::{Canvas, Glass, Rect};
+use super::{Ends, Id};
+use super::canvas::{Canvas, Rect};
 use super::dialogs::{Dialog, TOUR, Wish};
 use super::logo::Logo;
 use super::pad::Pad;
-use super::pages::Layout;
-use super::reader::Reader;
+use super::pages::{Layout, ROUND};
+use super::profiles::Profiles;
+use super::reader::{Reader, Value};
 use super::scene::{self, Field, Hands, Scene};
-use super::slots::{OTHER, Slot, Slots};
-use super::start::{STEP, Start};
+use super::slots::{LONGEST_WAIT, OTHER, Slots, Target};
 use super::theme::{Ink, Theme};
 use super::window::Window;
 use crate::base::{Msg, Post, Res, Trouble, hold};
-use crate::clicks::Plan;
-use crate::control::Control;
+use crate::clicks::{How, Plan};
+use crate::codes::Mods;
+use crate::control::{Control, Switching};
 use crate::desk;
 use crate::hotkey::{Hotkey, Press};
 use crate::menu_entry::Entry;
-use crate::settings::SharedKept;
+use crate::settings::{Kept, SharedKept};
 use crate::sounds::{self, Sound};
 use crate::system::{self, Way};
 use crate::updates::{self, Answer, Release};
@@ -31,10 +32,9 @@ use crate::words::{self, Words};
 use crate::x11::XTest;
 use crate::{carry, logs, menu_entry, renew};
 
-const DELAY: f64 = 3.0; // seconds between the button START and the first click, to point at the target
+const DELAY: f64 = 3.0; // seconds between the button Start and the first click, to point at the target
 const TICK: Duration = Duration::from_millis(100);
 const BEAT: Duration = Duration::from_millis(60); // between Tux's flipper up and down
-const BLINK: Duration = Duration::from_millis(600);
 const HEARING: Duration = Duration::from_millis(250); // so long after a key came to our window, the desktop must have told us of it too
 const SAME: Duration = Duration::from_millis(1000);
 const COPIED: Duration = Duration::from_secs(2); // so long a button says that it has copied something
@@ -43,13 +43,19 @@ const LOOK_AGAIN: Duration = Duration::from_secs(3600); // between two looks whe
 const FARTHEST: u32 = i16::MAX as u32; // pixels that X11 can count
 
 /// The numbers to type: what they are called in the settings, the least, the most, the usual one, and words for screen readers.
-pub const NUMBERS: [(Id, &str, u32, u32, i64, &str); 8] = [
+pub const NUMBERS: [(Id, &str, u32, u32, i64, &str); 14] = [
     (Id::Hours, "hours", 0, 99, 0, later!("Hours")),
     (Id::Minutes, "minutes", 0, 59, 0, later!("Minutes")),
     (Id::Seconds, "seconds", 0, 59, 0, later!("Seconds")),
     (Id::Millis, "milliseconds", 0, 999, 100, later!("Milliseconds")),
     (Id::Vary, "vary", 0, 60000, 0, later!("Milliseconds that the time may vary")),
     (Id::Count, "count", 1, 9999999, 100, later!("Number of times")),
+    (Id::EndHours, "end-hours", 0, 99, 0, later!("Hours until it stops")),
+    (Id::EndMinutes, "end-minutes", 0, 59, 5, later!("Minutes until it stops")),
+    (Id::EndSeconds, "end-seconds", 0, 59, 0, later!("Seconds until it stops")),
+    (Id::RestAfter, "rest-after", 1, 9999999, 10, later!("Number of times until a pause")),
+    (Id::RestSeconds, "rest-seconds", 0, 99999, 5, later!("Seconds of the pause")),
+    (Id::RestMillis, "rest-milliseconds", 0, 999, 0, later!("Milliseconds of the pause")),
     (Id::SpotX, "X", 0, FARTHEST, 0, later!("X of the spot, in pixels")),
     (Id::SpotY, "Y", 0, FARTHEST, 0, later!("Y of the spot, in pixels")),
 ];
@@ -81,13 +87,13 @@ pub struct News {
 /// What the threads that click have to know about the window.
 #[derive(Default)]
 pub struct Shared {
-    /// The pointer is over the window: no clicks then, so that STOP can be pressed by hand.
+    /// The pointer is over the window: no clicks then, so that Stop can be pressed by hand.
     under: AtomicBool,
     on_pad: AtomicBool,
     /// The window has the keyboard: no keys then, or they would press our own buttons.
     active: AtomicBool,
     pad_active: AtomicBool,
-    /// Whether keys get pressed, and whether mouse buttons do. Of two in turn, one can be this and the other that.
+    /// Whether keys get pressed, and whether mouse buttons do. A sequence can have both.
     keys: AtomicBool,
     buttons: AtomicBool,
     sent: AtomicU64,
@@ -115,6 +121,12 @@ impl Shared {
     }
 }
 
+/// What this key writes, if that is a letter.
+fn letter(key: &Hotkey) -> Option<String> {
+    let letter = if key.key == "Space" { " ".into() } else { key.key.to_lowercase() };
+    (key.mods == Mods(0) && letter.chars().count() == 1).then_some(letter)
+}
+
 pub struct App {
     pub window: Box<dyn Window>,
     pub control: Control,
@@ -127,33 +139,28 @@ pub struct App {
     // what the user has set
     pub page: u8,
     pub fields: HashMap<Id, Field>,
+    pub profiles: Profiles,
     pub slots: Slots,
     pub flat_out: bool,
-    pub double: bool,
-    pub ends: bool,
+    /// As it was chosen. Not everything can be pressed twice, see how().
+    pub how: How,
+    pub ends: Ends,
+    pub rests: bool,
     pub place: bool,
 
     // what goes on
-    /// The startup screen, while it shows.
-    pub start: Option<Start>,
-    /// A click ended it. The second half of a double click isn't for a button below either.
-    pub skipped: Option<Instant>,
     pub can_sound: bool,
-    greeted: bool,
     /// The clicks were going on when we last looked.
     going: bool,
-    /// When the desktop was asked how it looks, and whether somebody waits for it to change that.
+    /// When the desktop was asked how it looks.
     asked: Instant,
-    watched: bool,
     /// Ticks until the spot is taken, or 0.
     pub picking: u32,
-    began: Instant,
     seen: VecDeque<(Instant, u64)>,
     pub speed: f64,
     pub pad: Pad,
-    pub pose: usize,
-    pub block: bool,
-    pub meter_on: bool,
+    /// While something runs: whether Tux's flipper is down.
+    pub down: bool,
     pub dialog: Option<Dialog>,
     /// The way to the program that a menu entry would start, what entry there is, and what went wrong with it.
     pub program: String,
@@ -168,8 +175,6 @@ pub struct App {
     pub before: Option<Id>,
     /// The button that has copied something, and when. It says so for a moment.
     pub copied: Option<(Id, Instant)>,
-    /// To show the welcome screen once the startup screen is over.
-    touring: bool,
     /// To scroll to this part as soon as it is there.
     wanted: Option<Id>,
     /// The hotkey came to our window at this time, and the desktop hasn't told us of it yet.
@@ -177,6 +182,10 @@ pub struct App {
     heard: Option<Instant>,
     /// The window took the hotkey for itself.
     helped: Option<Instant>,
+    /// The hotkey is held down in our window.
+    down_here: bool,
+    /// The clicks go on only while the hotkey is held down. That makes no sounds, because it can be many times a second.
+    quiet: bool,
 
     // the hands of the user
     pub hands: Hands,
@@ -184,12 +193,12 @@ pub struct App {
     pub grabbed: Option<i32>,
     pub title_pressed: Option<(i32, i32)>,
     pub title_before: Option<Instant>,
-    pub cursor: Option<(super::pointer::Shape, bool, usize, i32)>,
+    /// What the pointer looks like, and the scale for which that was said.
+    pub cursor: Option<(super::pointer::Shape, i32)>,
 
     // the picture
     canvas: Canvas,
     logo: Logo,
-    glass: Glass,
     pub scene: Scene,
     pub layout: Layout,
     pub scroll: [i32; 4],
@@ -201,7 +210,6 @@ pub struct App {
     pub whole: bool,
     next_tick: Instant,
     next_beat: Instant,
-    next_blink: Instant,
 }
 
 impl App {
@@ -227,26 +235,21 @@ impl App {
             post,
             page: 0,
             fields: HashMap::new(),
+            profiles: Profiles::load(&Kept::of(&[])),
             slots: Slots::default(),
             flat_out: false,
-            double: false,
-            ends: false,
+            how: How::Once,
+            ends: Ends::Never,
+            rests: false,
             place: false,
-            start: None,
-            skipped: None,
             can_sound: sounds::possible(),
-            greeted: false,
             going: false,
             asked: now,
-            watched: false,
             picking: 0,
-            began: now,
             seen: VecDeque::new(),
             speed: 0.0,
             pad: Pad::new(),
-            pose: 0,
-            block: true,
-            meter_on: false,
+            down: false,
             dialog: None,
             program: menu_entry::program(),
             entry: Entry::default(),
@@ -256,11 +259,12 @@ impl App {
             carried: Words::default(),
             before: None,
             copied: None,
-            touring: false,
             wanted: None,
             unheard: None,
             heard: None,
             helped: None,
+            down_here: false,
+            quiet: false,
             hands: Hands::default(),
             at: None,
             grabbed: None,
@@ -269,7 +273,6 @@ impl App {
             cursor: None,
             canvas: Canvas::new(1, 1),
             logo: Logo::default(),
-            glass: Glass::default(),
             scene: Scene::default(),
             layout: Layout::default(),
             scroll: [0; 4],
@@ -278,19 +281,18 @@ impl App {
             whole: true,
             next_tick: now,
             next_beat: now,
-            next_blink: now + BLINK,
         };
         renew::tidy();
+        menu_entry::renew_icon();
         app.look_at_menu();
         app.read_plan();
         app.recount();
         app.control.look();
-        if app.theme.retro && app.theme.startup {
-            app.start = Some(Start::new(&app.control.hotkey.shown(), app.theme.palette, |c| app.theme.letters.has(c)));
-        }
-        app.touring = !app.theme.welcomed;
         app.read_daily();
-        app.watch_desktop();
+        desk::watch(app.post.clone());
+        if !app.theme.welcomed {
+            app.show_tour();
+        }
         app
     }
 
@@ -311,10 +313,30 @@ impl App {
     /// Takes it out of the settings.
     fn read_plan(&mut self) {
         let kept = hold(&self.control.kept);
-        self.fields = NUMBERS.iter().map(|(id, name, least, most, usual, _)| (*id, Field::new(kept.number(name, *usual), *least, *most))).collect();
+        self.profiles = Profiles::load(&kept);
+        let name = self.fields.remove_entry(&Id::Name); // it may be typed just now
+        self.fields = NUMBERS.iter().map(|(id, name, least, most, usual, _)| (*id, Field::new(kept.number(name, *usual), *least, *most))).chain(name).collect();
         let on = |name: &str| kept.number(name, 0) == 1;
-        self.slots = Slots::load(&kept, self.control.hotkey.code);
-        (self.flat_out, self.double, self.ends, self.place) = (on("flat-out"), on("double"), on("ends"), on("place"));
+        self.slots = Slots::load(&kept, &self.hotkeys());
+        self.how = if on("held") { How::Held } else if on("double") { How::Twice } else { How::Once };
+        self.ends = [Ends::Never, Ends::Count, Ends::Time].into_iter().find(|one| *one as i64 == kept.number("ends", 0)).unwrap_or_default();
+        (self.flat_out, self.rests, self.place) = (on("flat-out"), on("rests"), on("place"));
+        let while_down = on("while-down");
+        drop(kept);
+        self.control.set_while_down(while_down);
+        self.read_waits();
+        self.tell_switches();
+    }
+
+    /// Makes a field for the time of each step.
+    pub fn read_waits(&mut self) {
+        self.fields.retain(|id, _| !matches!(id, Id::Wait(_)));
+        self.fields.extend(self.slots.steps.iter().enumerate().map(|(n, step)| (Id::Wait(n as u8), Field::new(step.wait as i64, 0, LONGEST_WAIT))));
+    }
+
+    /// The keys that start, stop and switch.
+    pub fn hotkeys(&self) -> Vec<u16> {
+        std::iter::once(self.control.hotkey.code).chain(self.profiles.all.iter().filter_map(|one| one.key.as_ref()).map(|key| key.code)).collect()
     }
 
     pub fn number(&self, id: Id) -> u32 {
@@ -326,7 +348,12 @@ impl App {
         self.number(Id::Hours) as f64 * 3600.0 + self.number(Id::Minutes) as f64 * 60.0 + self.number(Id::Seconds) as f64 + self.number(Id::Millis) as f64 / 1000.0
     }
 
-    /// What gets pressed, one or two in turn.
+    /// Seconds after which the clicks end, as typed.
+    pub fn end_time(&self) -> f64 {
+        self.number(Id::EndHours) as f64 * 3600.0 + self.number(Id::EndMinutes) as f64 * 60.0 + self.number(Id::EndSeconds) as f64
+    }
+
+    /// What gets pressed, one after the other.
     pub fn outputs(&self) -> Vec<Press> {
         self.slots.outputs()
     }
@@ -338,58 +365,173 @@ impl App {
 
     /// Whether there can be double clicks: only with a single button, and with a time to keep.
     pub fn can_double(&self) -> bool {
-        !self.flat_out && !self.slots.alternate && !self.slots.turns().has_key()
+        !self.flat_out && !self.slots.in_turn && !self.slots.turns().has_key()
     }
 
-    /// Whether the plan makes sense, so that it can start.
-    pub fn ready(&self) -> bool {
-        self.flat_out || self.interval() > 0.0
+    /// How it is pressed, as far as that is possible.
+    pub fn how(&self) -> How {
+        if self.how == How::Twice && !self.can_double() { How::Once } else { self.how }
+    }
+
+    /// When it ends. What is held down is pressed only once.
+    pub fn ends(&self) -> Ends {
+        if self.how() == How::Held && self.ends == Ends::Count { Ends::Never } else { self.ends }
+    }
+
+    /// Why the plan makes no sense, so that it can't start.
+    pub fn missing(&self) -> Option<&'static str> {
+        if self.how() != How::Held && !self.flat_out && self.interval() == 0.0 && self.slots.needs_time() {
+            Some(later!("The time between two clicks is 0. It has to be at least 1 ms."))
+        } else if self.ends() == Ends::Time && self.end_time() == 0.0 {
+            Some(later!("The time after which it stops is 0. It has to be at least 1 s."))
+        } else {
+            None
+        }
     }
 
     /// Something of the plan was changed: keep it.
     pub fn recount(&mut self) {
+        for (n, step) in self.slots.steps.iter_mut().enumerate() {
+            step.wait = self.fields.get(&Id::Wait(n as u8)).map_or(step.wait, Field::value);
+        }
         let mut kept = hold(&self.control.kept);
         for (id, name, ..) in NUMBERS {
             kept.set(name, self.number(id));
         }
         self.slots.save(&mut kept);
-        for (name, on) in [("double", self.double), ("ends", self.ends), ("place", self.place), ("flat-out", self.flat_out)] {
+        let while_down = self.control.while_down();
+        for (name, on) in [("double", self.how == How::Twice), ("held", self.how == How::Held), ("rests", self.rests), ("place", self.place), ("flat-out", self.flat_out), ("while-down", while_down)] {
             kept.set(name, on as u8);
         }
+        kept.set("ends", self.ends as u8);
+        self.profiles.save(&mut kept);
         drop(kept);
         let turns = self.slots.turns();
-        self.control.output = turns;
         self.shared.keys.store(turns.has_key(), SeqCst);
         self.shared.buttons.store(turns.has_button(), SeqCst);
+        (self.control.output, self.control.how) = (turns, self.how());
         self.pad.awaited = self.outputs().into_iter().filter(Press::is_key).collect();
         self.dirty = true;
     }
 
     fn plan(&self, delay: f64) -> Plan {
-        let turns = self.slots.turns();
+        let (held, rest) = (self.how() == How::Held, self.number(Id::RestSeconds) as f64 + self.number(Id::RestMillis) as f64 / 1000.0);
         Plan {
             interval: if self.flat_out { 0.0 } else { self.interval() },
-            vary: self.number(Id::Vary) as f64 / 1000.0,
-            turns,
-            double: self.double && self.can_double(),
-            count: if self.ends { self.number(Id::Count) as u64 } else { 0 },
+            vary: if self.flat_out { 0.0 } else { self.number(Id::Vary) as f64 / 1000.0 },
+            turns: self.slots.turns(),
+            how: self.how(),
+            count: if self.ends() == Ends::Count { self.number(Id::Count) as u64 } else { 0 },
+            time: if self.ends() == Ends::Time { self.end_time() } else { 0.0 },
+            rest: (self.rests && !held && rest > 0.0).then(|| (self.number(Id::RestAfter) as u64, rest)),
             spot: self.fixed().then(|| (self.number(Id::SpotX) as i32, self.number(Id::SpotY) as i32)),
             delay,
         }
     }
 
-    pub fn toggle(&mut self, delay: f64) {
-        self.end_start(false); // STOP has to be there to see
-        if self.control.running() {
-            self.control.stop();
-        } else if self.ready() {
+    /// while_down: only as long as the hotkey is held down.
+    fn begin(&mut self, delay: f64, while_down: bool) {
+        if let Some(why) = self.missing() {
+            self.control.failures.push(why.into());
+        } else {
             self.seen.clear();
             self.speed = 0.0;
-            self.control.start(self.plan(delay));
-        } else {
-            self.control.failures.push(later!("The time between two clicks is 0. It has to be at least 1 ms.").into());
+            self.quiet = while_down;
+            self.control.start(self.plan(delay), while_down);
         }
         self.dirty = true;
+    }
+
+    /// called: another start of the app wants it, such as one by a key of the user's desktop.
+    pub fn toggle(&mut self, delay: f64, called: bool) {
+        if self.control.running() {
+            self.control.stop();
+            self.dirty = true;
+        } else {
+            self.control.called = called;
+            self.begin(delay, false);
+        }
+    }
+
+    // ---- profiles ----
+
+    /// Has the hotkeys of the profiles listened for.
+    fn tell_switches(&mut self) {
+        let all = self.profiles.all.iter().filter_map(|one| Some(Switching { what: one.number, name: one.name.clone(), key: one.key.clone()? })).collect();
+        self.control.set_switches(all);
+    }
+
+    /// Does something to the profiles, and takes over what comes of it. The clicks end, because they belong to the settings of before.
+    fn with_profiles<T>(&mut self, what: impl FnOnce(&mut Profiles, &mut Kept) -> T) -> T {
+        self.control.stop();
+        self.picking = 0;
+        let mut kept = hold(&self.control.kept);
+        let result = what(&mut self.profiles, &mut kept);
+        self.profiles.save(&mut kept);
+        drop(kept);
+        self.read_plan();
+        self.recount();
+        result
+    }
+
+    /// Takes the settings of this profile. No: there is none, or it is in use already.
+    pub fn switch_to(&mut self, number: u32) -> bool {
+        if number == self.profiles.now || self.profiles.get(number).is_none() {
+            return false;
+        }
+        if let Some(Dialog::Press(..)) = self.dialog {
+            self.leave(); // it asks about a key of the profile that was in use
+        }
+        logs::note("Another profile is in use now");
+        self.with_profiles(|all, kept| all.switch(number, kept))
+    }
+
+    /// The same with a sound, for whoever doesn't look at the window.
+    pub fn change_to(&mut self, number: u32) {
+        if self.switch_to(number) {
+            self.going = false; // one sound is enough
+            self.sound(Sound::Switch);
+        }
+    }
+
+    /// The hotkey of this profile was pressed, whichever window is in front.
+    fn switched(&mut self, number: u32) {
+        let Some(one) = self.profiles.get(number) else { return };
+        if let Some(key) = one.key.clone().filter(|key| self.types(key)) {
+            if self.control.keeps_switch(number) {
+                self.type_letter(&key);
+            }
+            return;
+        }
+        if self.dialog.as_ref().is_some_and(Dialog::is_question) {
+            if matches!(self.dialog, Some(Dialog::Switch(asked, _)) if asked == number) {
+                return self.leave(); // the same key again
+            }
+            let key = one.key.as_ref().map(Hotkey::shown).unwrap_or_default();
+            return self.say_in_dialog(say!("{key} switches to the profile {name}. Take another key.", key = key, name = one.name));
+        }
+        self.change_to(number);
+    }
+
+    /// Gives a profile another name. None: makes a new one.
+    pub fn name_profile(&mut self, number: Option<u32>, name: String) {
+        self.with_profiles(|all, kept| match number.map(|number| all.get_mut(number)) {
+            Some(Some(one)) => one.name = name,
+            Some(None) => {}
+            None => all.add(name, kept),
+        });
+    }
+
+    pub fn forget_profile(&mut self, number: u32) {
+        self.with_profiles(|all, kept| all.remove(number, kept));
+    }
+
+    pub fn set_switch(&mut self, number: u32, key: Option<Hotkey>) {
+        self.with_profiles(|all, _| {
+            if let Some(one) = all.get_mut(number) {
+                one.key = key;
+            }
+        });
     }
 
     // ---- what the other threads say ----
@@ -411,15 +553,23 @@ impl App {
                     self.pressed();
                 }
             }
+            Msg::Held(true) => self.begin_held(),
+            Msg::Held(false) => self.control.stop(),
+            Msg::Switch(number) => self.switched(number),
             Msg::KeyLost(id) => self.control.key_gone(id),
             Msg::Over(id, error) => self.control.run_over(id, error),
-            Msg::Call(wish, token, done) => {
-                if wish == "show" {
-                    self.window.raise(&token);
-                } else if wish == "toggle" || (wish == "start") != self.control.running() {
-                    self.toggle(0.0);
+            Msg::Call(wish, with, done) => {
+                let mut heard = true;
+                match wish.as_str() {
+                    "show" => self.window.raise(&with),
+                    "profile" => match self.profiles.find(&with) {
+                        Some(number) => self.change_to(number),
+                        None => heard = false,
+                    },
+                    _ if wish == "toggle" || (wish == "start") != self.control.running() => self.toggle(0.0, true),
+                    _ => {}
                 }
-                let _ = done.send(());
+                let _ = done.send(heard);
             }
             Msg::Reader(wish) => self.obey(wish),
             Msg::Desk(desk) => self.dress(*desk),
@@ -435,53 +585,83 @@ impl App {
     fn pressed(&mut self) {
         self.unheard = None;
         self.heard = Some(Instant::now());
-        if self.helped.take().is_none_or(|then| then.elapsed() > SAME) {
+        if self.types_hotkey() {
+            if self.control.keeps_key() {
+                self.type_letter(&self.control.hotkey.clone());
+            }
+        } else if self.helped.take().is_none_or(|then| then.elapsed() > SAME) && !self.control.while_down() {
             self.start_or_stop();
         }
     }
 
     /// The hotkey came to our own window. Desktops keep it for themselves while they listen for it, so either nobody does, or it doesn't work as it should.
     pub fn pressed_here(&mut self) {
+        self.down_here = true;
         if !self.control.listens() {
-            self.helped = Some(Instant::now());
-            self.start_or_stop();
+            if self.control.while_down() {
+                self.control.key_here(true);
+            } else {
+                self.helped = Some(Instant::now());
+                self.start_or_stop();
+            }
         } else if self.control.ought_to_hear() && self.heard.is_none_or(|then| then.elapsed() > HEARING) {
             self.unheard = Some(Instant::now());
         }
     }
 
+    /// The hotkey was let go in our own window, or the window has the keyboard no more.
+    pub fn let_go_here(&mut self) {
+        if std::mem::take(&mut self.down_here) && self.control.while_down() {
+            self.control.key_here(false);
+        }
+    }
+
     fn start_or_stop(&mut self) {
-        if self.control.running() || !self.dialog.as_mut().is_some_and(Dialog::hotkey_pressed) {
-            self.toggle(0.0);
-        } else if matches!(self.dialog, Some(Dialog::Hotkey(_))) {
-            self.leave(); // the same key again
-        } else {
-            self.say_that_it_stops();
+        if self.control.running() || !self.answered_by_hotkey() {
+            self.toggle(0.0, false);
         }
         self.dirty = true;
     }
 
+    /// The hotkey is held down, and the clicks go on as long as it is.
+    fn begin_held(&mut self) {
+        if !self.control.running() && !self.types_hotkey() && !self.answered_by_hotkey() {
+            self.begin(0.0, true);
+        }
+    }
+
+    /// The hotkey was the answer to a question for a key, if there is one.
+    fn answered_by_hotkey(&mut self) -> bool {
+        match self.dialog {
+            Some(Dialog::Hotkey(_)) => self.leave(), // the same key again
+            Some(Dialog::Press(..)) => self.say_that_it_stops(),
+            Some(Dialog::Switch(..)) => self.say_in_dialog(say!("{key} starts and stops the clicks. Take another key.", key = self.control.shown_key())),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Whether the user types a name just now, and this key is a letter for it.
+    pub fn types(&self, key: &Hotkey) -> bool {
+        matches!(self.dialog, Some(Dialog::Name(..))) && self.hands.active && self.hands.focus == Some(Id::Name) && !self.control.running() && letter(key).is_some()
+    }
+
+    pub fn types_hotkey(&self) -> bool {
+        self.types(&self.control.hotkey)
+    }
+
+    /// The desktop keeps this key from our window, so it wouldn't come out in the name.
+    fn type_letter(&mut self, key: &Hotkey) {
+        if let (Some(letter), Some(field)) = (letter(key), self.fields.get_mut(&Id::Name)) {
+            field.insert(&letter);
+        }
+    }
+
     // ---- the look ----
-
-    /// Ends the startup screen.
-    pub fn end_start(&mut self, clicked: bool) {
-        if self.start.take().is_some() {
-            self.skipped = clicked.then(Instant::now);
-            self.whole = true;
-        }
-    }
-
-    /// While the app looks like the desktop: hears of it when that changes.
-    fn watch_desktop(&mut self) {
-        if self.theme.wants_plain && !self.watched {
-            self.watched = true;
-            desk::watch(self.post.clone());
-        }
-    }
 
     /// Not every desktop says that its look was changed. Whoever did that comes back to this window afterwards.
     pub fn look_again(&mut self) {
-        if self.theme.wants_plain && self.asked.elapsed() > Duration::from_secs(3) {
+        if self.asked.elapsed() > Duration::from_secs(3) {
             self.asked = Instant::now();
             desk::ask_for(self.post.clone());
         }
@@ -489,18 +669,7 @@ impl App {
 
     /// The desktop has said how it looks.
     fn dress(&mut self, desk: desk::Desk) {
-        let before = self.theme.own_frame();
-        if self.theme.dress(desk) {
-            self.changed_look(before);
-        }
-    }
-
-    /// before: whether the window had our own frame.
-    fn changed_look(&mut self, before: bool) {
-        if self.theme.own_frame() != before {
-            self.window.frame(self.theme.own_frame());
-        }
-        self.whole = true;
+        self.whole |= self.theme.dress(desk);
     }
 
     fn sound(&self, sound: Sound) {
@@ -630,8 +799,13 @@ impl App {
         if self.unheard.is_some_and(|then| now.duration_since(then) >= HEARING) {
             // The desktop said that it listens for the key, and it doesn't
             self.unheard = None;
-            self.helped = Some(now);
-            self.start_or_stop();
+            if !self.control.while_down() {
+                self.helped = Some(now);
+                self.start_or_stop();
+            } else if self.down_here {
+                self.control.key_here(true);
+                self.begin_held();
+            }
             self.control.went_deaf();
             done = true;
         }
@@ -643,40 +817,27 @@ impl App {
         }
         if now >= self.next_beat {
             self.next_beat = now + BEAT;
-            let busy = self.theme.moves() && self.control.run.as_ref().is_some_and(|run| run.at.made() > 0 && !run.at.paused.load(SeqCst));
-            let pose = if busy { 1 - self.pose } else { 0 };
-            self.dirty |= pose != self.pose;
-            self.pose = pose;
-        }
-        if now >= self.next_blink {
-            self.next_blink = now + BLINK;
-            let block = !(self.theme.moves() && self.hands.active && self.block);
-            self.dirty |= block != self.block;
-            self.block = block;
-        }
-        if let Some(start) = &self.start {
-            if start.is_over() {
-                self.end_start(false);
-            }
-            self.dirty = true;
+            // up and down while the app clicks, and down for as long as it holds something down
+            let down = self.control.run.as_ref().map(|run| &run.at).is_some_and(|at| {
+                let works = at.waiting() <= 0.0 && !at.paused.load(SeqCst) && at.rests().is_none();
+                works && (at.plan.how == How::Held || self.theme.moves() && !self.down)
+            });
+            self.dirty |= down != self.down;
+            self.down = down;
         }
         let going = self.control.run.as_ref().is_some_and(|run| run.at.waiting() <= 0.0);
         if going != self.going {
             self.going = going;
             // what went wrong has a sound of its own
-            if going || self.control.failures.is_empty() {
+            if !self.quiet && (going || self.control.failures.is_empty()) {
                 self.sound(if going { Sound::On } else { Sound::Off });
             }
         }
         self.daily_news(now);
-        if self.touring && self.dialog.is_none() && self.start.is_none() {
-            self.touring = false;
-            self.show_tour();
-        }
         if let Some(Dialog::Message(shown)) = &self.dialog {
             self.control.failures.retain(|words| words != shown); // the hotkey was pressed again, and it is said already
         }
-        if self.dialog.is_none() && self.start.is_none() && !self.control.failures.is_empty() {
+        if self.dialog.is_none() && !self.control.failures.is_empty() {
             let words = self.control.failures.remove(0);
             self.sound(Sound::Fail);
             logs::note(&format!("Told the user: {}", words.english()));
@@ -691,12 +852,9 @@ impl App {
 
     pub fn patience(&self) -> f64 {
         let now = Instant::now();
-        let mut next = self.next_tick.min(self.next_blink);
+        let mut next = self.next_tick;
         if self.control.running() {
             next = next.min(self.next_beat);
-        }
-        if self.start.is_some() {
-            next = next.min(now + STEP);
         }
         if let Some(then) = self.unheard {
             next = next.min(then + HEARING);
@@ -715,7 +873,6 @@ impl App {
             let ((then, before), (now, clicks)) = (self.seen[0], self.seen[self.seen.len() - 1]);
             let time = now.duration_since(then).as_secs_f64();
             self.speed = if time > 0.0 { clicks.saturating_sub(before) as f64 / time } else { 0.0 };
-            self.meter_on = clicks > 0 && now.duration_since(self.began).as_millis() % 500 < 250;
             self.dirty = true;
         }
         if self.picking > 0 {
@@ -769,27 +926,48 @@ impl App {
             Id::Close => self.over = true,
             Id::Page(page) => self.open_page(page),
             Id::FlatOut => self.flat_out = !self.flat_out,
-            Id::Button(which, code) => {
-                let own = self.slots.both[which as usize].own.clone();
-                let stops = own.as_ref().is_some_and(|press| press.code == self.control.hotkey.code); // it became the hotkey meanwhile
-                if code == OTHER && (own.is_none() || stops) {
-                    self.put_in_front(Dialog::press(which), None);
-                    if stops {
+            Id::Profile(number) => _ = self.switch_to(number),
+            Id::NewProfile => self.ask_for_name(None),
+            Id::Rename => self.ask_for_name(Some(self.profiles.now)),
+            Id::Delete => self.ask(Wish::Forget(self.profiles.now)),
+            Id::SwitchKey => self.put_in_front(Dialog::switch(self.profiles.now), None),
+            Id::NoSwitchKey => self.set_switch(self.profiles.now, None),
+            Id::Button(code) => {
+                let stops = self.slots.one.own.as_ref().is_some_and(|press| self.hotkeys().contains(&press.code)); // it became a hotkey meanwhile
+                if code == OTHER && (self.slots.one.own.is_none() || stops) {
+                    self.put_in_front(Dialog::press(Target::One), None);
+                    if self.slots.one.own.as_ref().is_some_and(|press| press.code == self.control.hotkey.code) {
                         self.say_that_it_stops();
                     }
                 } else {
-                    self.slots.choose(which, Slot { button: code, own });
+                    self.slots.one.button = code;
                 }
             }
-            Id::ChoosePress(which) => self.put_in_front(Dialog::press(which), None),
-            Id::Alternate => {
-                self.slots.alternate = !self.slots.alternate;
-                if self.slots.both[1].output().code == self.control.hotkey.code {
-                    self.slots.free_second(); // it became the hotkey while it wasn't in use
+            Id::Choose(place) => self.put_in_front(Dialog::press(place), None),
+            Id::Sequence => {
+                let taken = self.hotkeys();
+                self.slots.steps.retain(|step| !taken.contains(&step.press.code)); // some became a hotkey while they weren't in use
+                self.slots.turn();
+                self.read_waits();
+            }
+            Id::StepUp(n) => {
+                self.slots.move_up(n as usize);
+                self.read_waits();
+                if self.hands.focus == Some(id) && n > 0 {
+                    self.focus(Some(Id::StepUp(n - 1))); // it goes along
                 }
             }
-            Id::Double(on) => self.double = on,
-            Id::Ends(on) => self.ends = on,
+            Id::StepOut(n) => {
+                self.slots.remove(n as usize);
+                self.read_waits();
+                if n as usize >= self.slots.steps.len() && self.hands.focus == Some(id) {
+                    self.focus(Some(Id::StepOut(n - 1)));
+                }
+            }
+            Id::How(how) => self.how = how,
+            Id::Ends(ends) => self.ends = ends,
+            Id::Rests => self.rests = !self.rests,
+            Id::WhileDown(on) => self.control.set_while_down(on),
             Id::Place(on) => self.place = on,
             Id::Pick => self.picking = 30,
             Id::ChangeKey => self.put_in_front(Dialog::hotkey(), None),
@@ -797,28 +975,8 @@ impl App {
             Id::Reset => self.pad.reset(),
             Id::Way(clicks, way) => self.control.choose(clicks, way),
             Id::CopyReport => self.copy(id, format!("{}\n{}", crate::title(), self.control.report())),
-            Id::CopyCommand => self.copy(id, self.command()),
-            Id::Colour(n) => self.theme.palette = n as usize,
+            Id::CopyCommand => self.copy(id, self.command("--toggle")),
             Id::Size(n) => self.theme.resize(super::theme::SIZES[n as usize].0),
-            Id::Effect(n) => self.theme.effect = n as usize,
-            Id::Pointer => self.theme.pointer = !self.theme.pointer,
-            Id::Retro if self.theme.wants_plain => {
-                let before = self.theme.own_frame();
-                self.theme.undress();
-                self.changed_look(before);
-            }
-            Id::Retro => {
-                // it changes as soon as the desktop has said how it looks
-                self.theme.wants_plain = true;
-                self.asked = Instant::now();
-                desk::ask_for(self.post.clone());
-                self.watch_desktop();
-            }
-            Id::Frame => {
-                self.theme.frame = !self.theme.frame;
-                self.window.frame(self.theme.frame);
-            }
-            Id::Startup => self.theme.startup = !self.theme.startup,
             Id::Sounds => {
                 self.theme.sounds = !self.theme.sounds;
                 self.sound(Sound::On); // what it sounds like
@@ -850,10 +1008,14 @@ impl App {
                 let window = self.window.name();
                 carry::load(&self.post, window);
             }
+            Id::Yes if matches!(self.dialog, Some(Dialog::Name(..))) => self.take_name(),
             Id::Yes => self.agree(),
             Id::Language(n) => {
-                let code = words::languages()[n as usize].code;
+                let (code, used) = (words::languages()[n as usize].code, self.profiles.are_used());
                 words::choose(code);
+                if !used {
+                    self.profiles = Profiles::load(&hold(&self.control.kept)); // the name of the usual one is a word of the language
+                }
                 hold(&self.theme.kept).set("language", code);
             }
             Id::Tour => self.show_tour(),
@@ -887,13 +1049,13 @@ impl App {
             Id::Own(own) => self.dialog = Some(Dialog::Licenses(own, 0)),
             Id::Allow => self.control.ask_again(),
             Id::OtherWay => self.control.use_password(),
-            Id::Go => self.toggle(DELAY),
+            Id::Go => self.toggle(DELAY, false),
             Id::Leave | Id::LeaveSign => self.leave(),
             _ => {}
         }
         match id {
-            Id::FlatOut | Id::Button(..) | Id::Alternate | Id::Double(_) | Id::Ends(_) | Id::Place(_) => self.recount(),
-            Id::Language(_) | Id::Retro | Id::Colour(_) | Id::Size(_) | Id::Effect(_) | Id::Pointer | Id::Frame | Id::Startup | Id::Sounds => {
+            Id::FlatOut | Id::Button(_) | Id::Sequence | Id::StepUp(_) | Id::StepOut(_) | Id::How(_) | Id::Ends(_) | Id::Rests | Id::Place(_) | Id::WhileDown(_) => self.recount(),
+            Id::Language(_) | Id::Size(_) | Id::Sounds => {
                 self.theme.save();
                 self.whole = true;
             }
@@ -944,17 +1106,11 @@ impl App {
         if hotkey != self.control.hotkey {
             self.control.set_hotkey(hotkey);
         }
+        words::choose(hold(&self.theme.kept).get("language")); // the plan has a word of it
         self.read_plan();
         self.recount();
-        let before = self.theme.own_frame();
         self.theme.read_again();
-        words::choose(hold(&self.theme.kept).get("language"));
-        self.changed_look(before);
-        if self.theme.wants_plain && self.theme.retro {
-            self.asked = Instant::now();
-            desk::ask_for(self.post.clone());
-            self.watch_desktop();
-        }
+        self.whole = true;
         self.read_daily();
         self.carried = later!("The settings are loaded.").into();
         logs::note(&self.carried.english());
@@ -965,8 +1121,9 @@ impl App {
         self.copied = Some((id, Instant::now()));
     }
 
-    pub fn command(&self) -> String {
-        format!("{} --toggle", if self.program.is_empty() { "tux-clicker".into() } else { menu_entry::quoted(&self.program) })
+    /// A command for the settings of the desktop, with this option.
+    pub fn command(&self, option: &str) -> String {
+        format!("{} {option}", if self.program.is_empty() { "tux-clicker".into() } else { menu_entry::quoted(&self.program) })
     }
 
     pub fn has_letter(&self, letter: char) -> bool {
@@ -988,10 +1145,6 @@ impl App {
     pub fn show(&mut self) -> Res<bool> {
         if !self.dirty && !self.whole {
             return Ok(false);
-        }
-        if !self.greeted {
-            self.greeted = true;
-            self.sound(Sound::Start);
         }
         let (w, h) = self.window.size();
         self.theme.scale = self.window.scale();
@@ -1024,15 +1177,12 @@ impl App {
             self.reveal(id);
         }
         let (focus, active) = (self.hands.focus, self.hands.active);
-        self.reader.update(&self.scene, focus, active, |id| self.fields.get(&id).map(|f| (f.value(), f.least, f.most)));
+        self.reader.update(&self.scene, focus, active, |id| self.fields.get(&id).map(|f| if f.is_number() { Value::Number(f.value(), f.least, f.most) } else { Value::Name(f.text.clone()) }));
         if part.empty() {
             return Ok(false);
         }
         self.draw(part);
         self.window.show(&self.canvas, part)?;
-        if let Some(start) = &mut self.start {
-            start.began.get_or_insert_with(Instant::now);
-        }
         Ok(true)
     }
 
@@ -1042,8 +1192,8 @@ impl App {
         for item in &self.scene.items {
             scene::draw(&mut self.canvas, &mut self.logo, &self.theme, item);
         }
-        if let Some(strength) = self.theme.strength() {
-            self.glass.lay_over(&mut self.canvas, strength, self.theme.line(2), self.theme.ink(Ink::Fg));
+        if self.layout.framed && !self.window.filled() {
+            self.canvas.cut(self.theme.u(ROUND));
         }
         self.canvas.clip = self.canvas.whole();
     }

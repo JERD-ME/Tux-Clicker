@@ -110,6 +110,19 @@ fn write(shown: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// The icon belongs to the app, whichever version has put it there. A new file, because desktops look at the time of its folder.
+pub fn renew_icon() {
+    let icon = icon();
+    if program().is_empty() || std::fs::read(&icon).map_or(true, |there| there == ICON) {
+        return;
+    }
+    let new = icon.with_extension("new");
+    let done = std::fs::write(&new, ICON).and_then(|()| std::fs::rename(&new, &icon));
+    if done.is_err() {
+        let _ = std::fs::remove_file(new);
+    }
+}
+
 /// Puts the app into the menu, where it stays until the user removes it.
 pub fn add(kept: &mut Kept) -> io::Result<()> {
     write(true)?;

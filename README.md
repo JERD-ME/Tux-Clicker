@@ -1,21 +1,23 @@
 # Tux Clicker
 
-<img src="assets/icon.svg" width="128" align="right" alt="Tux clicking a mouse very fast">
+<img src="assets/icon.svg" width="128" align="right" alt="Tux with a mouse pointer">
 
-An auto clicker for Linux desktops, on X11 and Wayland, in one file (an AppImage). It is written in Rust. It has the look of an old green terminal, taken from Tux Crew. If you prefer the look of your desktop, one setting changes it.
+An auto clicker for Linux desktops, on X11 and Wayland, in one file (an AppImage). It is written in Rust. It has the colors, light or dark, and the font of your desktop. Tux shows whether it is on: he is calm while it is off, and angry while it clicks.
 
 - Any time between two clicks from 1 ms up, evenly or varied at random, or **as fast as possible**
 - It presses any mouse button, side buttons included, or any key of the keyboard. You choose it by pressing it
-- Two of them in turn, if you like, such as left, right, left, right. That is as fast as one alone
-- Until you stop it, or after a number of clicks
-- Any key as the hotkey that starts and stops it, whichever window is in front. It is F6 until you choose another
+- Or a **sequence** of up to 20 of them in turn, each with its own time until the next one if you like. As fast as possible, that is as fast as one alone
+- Or it **holds them down**, one or several at once, such as to mine or to walk
+- Until you stop it, after a number of clicks, or after a time. It can also click in **bursts**, such as 10 times, then a pause of 5 seconds, and so on
+- Any key as the hotkey that starts and stops it, whichever window is in front. It is F6 until you choose another. If you like, it clicks only **while you hold the hotkey down**
+- **Profiles** keep your choices under a name, such as one for each game. Each one can have a hotkey of its own
 - A test pad that counts what arrives
 - It never clicks on its own window, except on the test pad
 - In English, Deutsch, Español, Français and Português (Brasil)
 
-**This is version 1.01.**
+**This is version 1.1.**
 
-![The page CLICKER, with everything that can be chosen for the clicks](assets/window.png)
+![The page Clicker, with everything that can be chosen for the clicks](assets/window.png)
 
 ## Start it
 
@@ -39,18 +41,14 @@ On X11 it can click right away. On Wayland a program needs permission to click a
 
 | Setting | |
 |---|---|
-| Retro look, like an old computer | On at first. Without it, the app has the colors, the font and the window frame of your desktop, light or dark, and follows them when you change them |
-| Color of the screen | Eight, only with the retro look |
-| Text size | One for each look |
-| Effects of an old screen, retro mouse pointer, retro window frame | Only with the retro look |
+| Text size | Five sizes, on top of the one of your desktop. The colors, light or dark, the font and the window frame are those of your desktop, and the app follows them when you change them |
 | Language | English at first. The other four were translated by a program, and nobody who speaks them has checked them yet |
-| Startup screen | On at first, only with the retro look. It shows for about 2 seconds what the app found on your PC. Any key or click skips it, and the hotkey already works |
-| Terminal sounds | On at first. Short tones at the start, and when the clicks begin, end or fail. They need `paplay`, `pw-play` or `aplay`, which most desktops have |
-| Show the welcome screen again | The four pages that come at the first start |
+| Sounds | On at first. Short soft notes when the clicks begin, end or fail, and when a hotkey switches the profile. They need `paplay`, `pw-play` or `aplay`, which most desktops have |
 | Update by itself | On at first. Once a day while the app is open, it asks GitHub for a newer version and installs it, see below. Turned off, it only looks when you press "Check for updates", and installs when you press "Update now" |
 | App menu | One button adds Tux Clicker to the menu of your desktop, or updates the entry when the file has moved. The other one removes it, and it stays away until you add it again. The hotkey works either way |
-| Save and load the settings | In a file that you choose, for another PC or for later: what you chose on this page and on the page CLICKER, and the hotkey. What the desktop allowed on this PC isn't in it |
+| Save and load the settings | In a file that you choose, for another PC or for later: what you chose on this page and on the page Clicker with all profiles, and the hotkey. What the desktop allowed on this PC isn't in it |
 | Logs | A button opens their folder, see below |
+| Show the welcome screen again | The three pages that come at the first start |
 | Licenses and bundled components | The license of Tux Clicker, and the parts inside with theirs |
 
 These are the files that it writes:
@@ -79,14 +77,29 @@ The app listens on several ways at once, and a press counts once on however many
 2. **X11 listening:** hears the key in passing. On X11 that works in every window, on Wayland while a program made for X11 is in front, as many games are. It also works while such a program keeps the keyboard for itself.
 3. **The keyboards themselves**, as far as the system lets you read them, or all of them with your password.
 
-The page CLICKER shows below the hotkey which ways are listening, and which one heard it last.
+The page Clicker shows below the hotkey which ways are listening, and which one heard it last.
+
+## Clicks only while the hotkey is held down
+
+For this the app has to hear when you let go of the key. It does on X11, on KDE Plasma 6, on GNOME, and wherever it reads the keyboards themselves. A shortcut of your own for `--toggle` can't tell it. KDE Plasma says that some key was let go, but not which one:
+
+- If you let go of another key while you hold the hotkey, such as one to walk with, the clicks end.
+- The app can't press keys this way, only mouse buttons, because KDE would take its keys for the hotkey.
+
+"Read the keyboard too" on the page Clicker avoids both. It needs your password each time the app is opened. The page says so where it matters.
+
+## Profiles
+
+A profile keeps everything on the page Clicker but the hotkey, which is the same for all. "New profile" makes one that begins with the choices of now, up to 20 in all. You can switch on the page, with a hotkey of its own, or with `--profile NAME`. Clicks that are going on end then.
+
+The hotkeys of profiles work at once on X11 and KDE Plasma. On other desktops they take "Read the keyboard too", or a shortcut of your own with `--profile NAME`. The page shows the whole command.
 
 ## If the hotkey does nothing
 
 - **In every window but the app's own:** the app says so at the top, with a button "Set up". GNOME asks in a window of its own whether the app may have the key. If you closed that window or said no, "Set up" asks again. If that doesn't help, "Use my password instead" reads the keyboard without asking the desktop.
 - **In one window only:** some windows for Wayland keep every key for themselves, such as remote desktops and virtual machines, and then no desktop passes the hotkey on. Press "Read the keyboard too" below the hotkey. This is the only way that works everywhere, and it needs your password each time the app is opened.
 
-"Copy a report" on the page SYSTEM copies what the app found on your PC and what heard the hotkey, for a bug report. The app also keeps the newest one in `~/.config/tux-clicker/report.txt`. It is sent nowhere.
+"Copy a report" on the page System copies what the app found on your PC and what heard the hotkey, for a bug report. The app also keeps the newest one in `~/.config/tux-clicker/report.txt`. It is sent nowhere.
 
 ## What works where
 
@@ -95,16 +108,17 @@ The page CLICKER shows below the hotkey which ways are listening, and which one 
 | Any on X11 | At once | At once |
 | GNOME on Wayland | Through the desktop. It asks once: switch on "Allow Remote Interaction", then press Share | GNOME asks once for each key you choose |
 | KDE Plasma on Wayland | Through the desktop, which asks once. At once where Steam is installed | At once |
-| Sway, labwc and others built on wlroots | At once, with a virtual pointer | With your password, or your own shortcut for `--toggle` |
-| Other Wayland desktops, and older GNOME and KDE | With your password: a virtual mouse in the kernel | With your password, or your own shortcut for `--toggle` |
+| Sway, labwc and others built on wlroots | At once, with a virtual pointer | With your password, or your own shortcuts for `--toggle` and `--profile NAME` |
+| Other Wayland desktops, and older GNOME and KDE | With your password: a virtual mouse in the kernel | With your password, or your own shortcuts for `--toggle` and `--profile NAME` |
 
 - **With your password** means the administrator's password, each time the app is opened. The app then opens `/dev/uinput` or the keyboards, and gives the permission back at once. It reads the keyboards only to look for the hotkey, and keeps nothing.
 - **Keys** go to the window that is in front, clicks to the one below the pointer.
 - **Ctrl, Shift, Alt or Super alone** as the hotkey needs your password on GNOME and KDE. Their own way doesn't take one.
-- **Two in turn:** each one is let go before the other is pressed. The time you set is from one press to the next, and each press counts as one. The hotkey can't be one of the two.
-- **A letter as the hotkey** can't be typed in other programs while the app is open. The app says so when you choose one.
+- **A sequence:** each one is let go before the next is pressed. A time is from one press to the next, and each press counts as one. The hotkey can't be a part of it.
+- **What is held down** is let go when you stop, when its time is over, when the app ends, and while you use the window of the app.
+- **A letter as a hotkey** can't be typed in other programs while the app is open. The app says so when you choose one.
 - **A fixed spot** on the screen only works on X11. Wayland tells no program where the pointer is.
-- **Your own shortcut:** every desktop can start the AppImage with `--toggle` through a key. The page SYSTEM shows the whole command. `--start` and `--stop` are there too. The window has to be open.
+- **Your own shortcut:** every desktop can start the AppImage with `--toggle` through a key. The page System shows the whole command. `--start`, `--stop` and `--profile NAME` are there too. The window has to be open.
 - **Where Steam is installed**, its rules open the kernel's virtual mouse to you, so the app needs no permission for clicks.
 - `--check` says what the app found on your system.
 
@@ -156,7 +170,7 @@ After a change of a text in the code, `cargo xtask translate` brings the files u
 
 ## Report a problem
 
-Open an [issue](https://github.com/JERD-ME/Tux-Clicker/issues), and put in what "Copy a report" on the page SYSTEM copies. For a hole in the security, see [SECURITY.md](SECURITY.md).
+Open an [issue](https://github.com/JERD-ME/Tux-Clicker/issues), and put in what "Copy a report" on the page System copies. For a hole in the security, see [SECURITY.md](SECURITY.md).
 
 ## License and thanks
 

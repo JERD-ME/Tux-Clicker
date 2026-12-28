@@ -140,12 +140,28 @@ msgid "The keyboard was unplugged, or the desktop took the hotkey back."
 msgstr "Le clavier a été débranché, ou le bureau a repris le raccourci."
 
 #: src/control.rs
-msgid "No way to click was found on this system. The page SYSTEM says more."
-msgstr "Aucun moyen de cliquer n'a été trouvé sur ce système. La page SYSTÈME en dit plus."
+msgid "No way to click was found on this system. The page System says more."
+msgstr "Aucun moyen de cliquer n'a été trouvé sur ce système. La page Système en dit plus."
 
 #: src/control.rs
 msgid "Clicking at a fixed spot takes the pointer away from you, so it needs a working hotkey to stop it."
 msgstr "Cliquer à un point fixe vous prend le pointeur : il faut donc un raccourci qui marche pour l'arrêter."
+
+#: src/control.rs
+msgid "This version of KDE Plasma doesn't tell when {key} is let go, so the clicks would never end. Press \"Read the keyboard too\" on the page Clicker, or choose to start and stop with the hotkey."
+msgstr "Cette version de KDE Plasma ne dit pas quand {key} est relâchée : les clics ne finiraient jamais. Appuyez sur « Lire aussi le clavier » sur la page Clicker, ou choisissez-y de démarrer et d'arrêter avec le raccourci."
+
+#: src/control.rs
+msgid "KDE Plasma takes {key} for let go as soon as the app itself lets go of a key. Press \"Read the keyboard too\" on the page Clicker, or choose to start and stop with the hotkey."
+msgstr "KDE Plasma croit {key} relâchée dès que l'appli relâche elle-même une touche. Appuyez sur « Lire aussi le clavier » sur la page Clicker, ou choisissez-y de démarrer et d'arrêter avec le raccourci."
+
+#: src/control.rs
+msgid "While a mouse button is held down, no other window gets the mouse, so it needs a working hotkey to let it go."
+msgstr "Tant qu'un bouton de la souris est maintenu, aucune autre fenêtre ne reçoit la souris. Pour le relâcher, il faut donc un raccourci qui fonctionne partout."
+
+#: src/control.rs
+msgid "Your desktop doesn't hear the hotkey while Ctrl, Shift, Alt or Super is held down. Press \"Read the keyboard too\" on the page Clicker, or hold down another key."
+msgstr "Votre bureau n'entend pas le raccourci tant que Ctrl, Maj, Alt ou Super est maintenue. Appuyez sur « Lire aussi le clavier » sur la page Clicker, ou maintenez une autre touche."
 
 #: src/ei.rs
 msgid "The desktop doesn't let the mouse or the keyboard be used just now."
@@ -364,6 +380,10 @@ msgid "stop them"
 msgstr "les arrêter"
 
 #: src/main.rs
+msgid "switch to the profile with this name"
+msgstr "passer au profil qui porte ce nom"
+
+#: src/main.rs
 msgid "These need no window:"
 msgstr "Celles-ci n'ont pas besoin de fenêtre :"
 
@@ -382,6 +402,10 @@ msgstr "afficher ce texte"
 #: src/main.rs
 msgid "The window of Tux Clicker isn't open. Open it first."
 msgstr "La fenêtre de Tux Clicker n'est pas ouverte. Ouvrez-la d'abord."
+
+#: src/main.rs
+msgid "There is no profile {name}."
+msgstr "Il n'y a pas de profil {name}."
 
 #: src/main.rs
 msgid "Unknown option: {option}"
@@ -552,6 +576,30 @@ msgid "Number of times"
 msgstr "Nombre de fois"
 
 #: src/ui/app.rs
+msgid "Hours until it stops"
+msgstr "Heures avant l'arrêt"
+
+#: src/ui/app.rs
+msgid "Minutes until it stops"
+msgstr "Minutes avant l'arrêt"
+
+#: src/ui/app.rs
+msgid "Seconds until it stops"
+msgstr "Secondes avant l'arrêt"
+
+#: src/ui/app.rs
+msgid "Number of times until a pause"
+msgstr "Nombre de fois avant la pause"
+
+#: src/ui/app.rs
+msgid "Seconds of the pause"
+msgstr "Secondes de la pause"
+
+#: src/ui/app.rs
+msgid "Milliseconds of the pause"
+msgstr "Millisecondes de la pause"
+
+#: src/ui/app.rs
 msgid "X of the spot, in pixels"
 msgstr "X du point, en pixels"
 
@@ -562,6 +610,18 @@ msgstr "Y du point, en pixels"
 #: src/ui/app.rs
 msgid "The time between two clicks is 0. It has to be at least 1 ms."
 msgstr "Le temps entre deux clics est de 0. Il doit être d'au moins 1 ms."
+
+#: src/ui/app.rs
+msgid "The time after which it stops is 0. It has to be at least 1 s."
+msgstr "Le temps après lequel il s'arrête est de 0. Il doit être d'au moins 1 s."
+
+#: src/ui/app.rs
+msgid "{key} switches to the profile {name}. Take another key."
+msgstr "{key} passe au profil {name}. Prenez une autre touche."
+
+#: src/ui/app.rs
+msgid "{key} starts and stops the clicks. Take another key."
+msgstr "{key} démarre et arrête les clics. Prenez une autre touche."
 
 #: src/ui/app.rs
 msgid "The release has no file that the app can check."
@@ -596,20 +656,24 @@ msgid "If a key does nothing here, your desktop keeps it for itself."
 msgstr "Si une touche ne fait rien ici, votre bureau la garde pour lui."
 
 #: src/ui/dialogs.rs
-msgid "HOTKEY"
-msgstr "RACCOURCI"
+msgid "Hotkey"
+msgstr "Raccourci"
 
 #: src/ui/dialogs.rs
-msgid "KEY OR BUTTON"
-msgstr "TOUCHE OU BOUTON"
+msgid "Profile"
+msgstr "Profil"
 
 #: src/ui/dialogs.rs
-msgid "LICENSES"
-msgstr "LICENCES"
+msgid "Key or button"
+msgstr "Touche ou bouton"
 
 #: src/ui/dialogs.rs
-msgid "WELCOME"
-msgstr "BIENVENUE"
+msgid "Licenses"
+msgstr "Licences"
+
+#: src/ui/dialogs.rs
+msgid "Welcome"
+msgstr "Bienvenue"
 
 #: src/ui/dialogs.rs
 msgid "This key can't be used. Take another one."
@@ -620,8 +684,20 @@ msgid "{key} starts and stops, so it can't be pressed again and again as well. T
 msgstr "{key} démarre et arrête, et ne peut donc pas aussi être répétée. Prenez une autre touche."
 
 #: src/ui/dialogs.rs
+msgid "It needs a name."
+msgstr "Il lui faut un nom."
+
+#: src/ui/dialogs.rs
+msgid "There is already a profile {name}."
+msgstr "Il y a déjà un profil {name}."
+
+#: src/ui/dialogs.rs
 msgid "{key} is what gets pressed again and again. It can't stop that as well, so take another key."
 msgstr "{key} est ce qui est répété. Elle ne peut pas aussi l'arrêter, prenez donc une autre touche."
+
+#: src/ui/dialogs.rs
+msgid "The profile {name} presses {key} again and again. Take another key."
+msgstr "Le profil {name} répète {key}. Prenez une autre touche."
 
 #: src/ui/mod.rs
 msgid "No desktop was found. DISPLAY and WAYLAND_DISPLAY are both empty."
@@ -696,32 +772,44 @@ msgid "clicks: not set up"
 msgstr "clics : non configurés"
 
 #: src/ui/pages.rs
-msgid "STARTING IN {n}"
-msgstr "DÉPART DANS {n}"
+msgid "Starting in {n}"
+msgstr "Départ dans {n}"
 
 #: src/ui/pages.rs
-msgid "PAUSED"
-msgstr "EN PAUSE"
+msgid "Paused"
+msgstr "En pause"
 
 #: src/ui/pages.rs
-msgid "PRESSING"
-msgstr "APPUIE"
+msgid "Resting"
+msgstr "Au repos"
 
 #: src/ui/pages.rs
-msgid "CLICKING"
-msgstr "CLIQUE"
+msgid "Holding down"
+msgstr "Maintient"
 
 #: src/ui/pages.rs
-msgid "LOOKING"
-msgstr "CHERCHE"
+msgid "Pressing"
+msgstr "Appuie"
 
 #: src/ui/pages.rs
-msgid "WAITING FOR YOUR ANSWER"
-msgstr "ATTEND VOTRE RÉPONSE"
+msgid "Clicking"
+msgstr "Clique"
 
 #: src/ui/pages.rs
-msgid "READY"
-msgstr "PRÊT"
+msgid "Looking"
+msgstr "Cherche"
+
+#: src/ui/pages.rs
+msgid "Waiting for your answer"
+msgstr "Attend votre réponse"
+
+#: src/ui/pages.rs
+msgid "Not ready yet"
+msgstr "Pas encore prêt"
+
+#: src/ui/pages.rs
+msgid "Ready"
+msgstr "Prêt"
 
 #: src/ui/pages.rs
 msgid "Restart into version {new}"
@@ -740,8 +828,8 @@ msgid "Your desktop has no key for it. Press \"Set up\", or choose one in its ke
 msgstr "Votre bureau n'a pas de touche pour cela. Appuyez sur « Configurer », ou choisissez-en une dans ses raccourcis clavier, sous Tux Clicker."
 
 #: src/ui/pages.rs
-msgid "No way to listen for a key was found here. The page SYSTEM shows another way."
-msgstr "Aucun moyen d'écouter une touche n'a été trouvé ici. La page SYSTÈME montre un autre moyen."
+msgid "No way to listen for a key was found here. The page System shows another way."
+msgstr "Aucun moyen d'écouter une touche n'a été trouvé ici. La page Système montre un autre moyen."
 
 #: src/ui/pages.rs
 msgid "Your desktop can't listen for {key} alone. Reading the keyboard can, with the administrator's password."
@@ -768,12 +856,12 @@ msgid "{key} doesn't start and stop the clicks in other windows yet."
 msgstr "{key} ne démarre et n'arrête pas encore les clics dans les autres fenêtres."
 
 #: src/ui/pages.rs
-msgid "To stop, go to this window and press STOP."
-msgstr "Pour arrêter, allez dans cette fenêtre et appuyez sur ARRÊTER."
+msgid "To stop, go to this window and press Stop."
+msgstr "Pour arrêter, allez dans cette fenêtre et appuyez sur Arrêter."
 
 #: src/ui/pages.rs
-msgid "To stop, move the pointer over this window and press STOP."
-msgstr "Pour arrêter, placez le pointeur sur cette fenêtre et appuyez sur ARRÊTER."
+msgid "To stop, move the pointer over this window and press Stop."
+msgstr "Pour arrêter, placez le pointeur sur cette fenêtre et appuyez sur Arrêter."
 
 #: src/ui/pages.rs
 msgid "Use my password instead"
@@ -784,20 +872,12 @@ msgid "Set up"
 msgstr "Configurer"
 
 #: src/ui/pages.rs
-msgid "CLICK"
-msgstr "CLIC"
+msgid "Stop"
+msgstr "Arrêter"
 
 #: src/ui/pages.rs
-msgid "THIS APP"
-msgstr "CETTE APPLI"
-
-#: src/ui/pages.rs
-msgid "STOP"
-msgstr "ARRÊTER"
-
-#: src/ui/pages.rs
-msgid "START"
-msgstr "DÉMARRER"
+msgid "Start"
+msgstr "Démarrer"
 
 #: src/ui/pages.rs
 msgid "Point at the spot. It is taken in {n} s."
@@ -840,6 +920,14 @@ msgid "Point at the target. The first click comes in {n} s."
 msgstr "Pointez la cible. Le premier clic vient dans {n} s."
 
 #: src/ui/pages.rs
+msgid "Let go while this window is in front."
+msgstr "Relâché tant que cette fenêtre est au premier plan."
+
+#: src/ui/pages.rs
+msgid "Let go while the pointer is over this window."
+msgstr "Relâché tant que le pointeur est sur cette fenêtre."
+
+#: src/ui/pages.rs
 msgid "{made}. Paused while this window is in front."
 msgstr "{made}. En pause tant que cette fenêtre est au premier plan."
 
@@ -848,12 +936,100 @@ msgid "{made}. Paused while the pointer is over this window."
 msgstr "{made}. En pause tant que le pointeur est sur cette fenêtre."
 
 #: src/ui/pages.rs
+msgid "Held down for {n} s"
+msgstr "Maintenu depuis {n} s"
+
+#: src/ui/pages.rs
+msgid "{made}. Goes on in {n} s."
+msgstr "{made}. Reprend dans {n} s."
+
+#: src/ui/pages.rs
 msgid "{made}. Waiting for a program that can't keep up."
 msgstr "{made}. Attend un programme qui ne suit pas."
 
 #: src/ui/pages.rs
 msgid "{made}, {n} per second"
 msgstr "{made}, {n} par seconde"
+
+#: src/ui/pages.rs
+msgid "What to press"
+msgstr "Ce qui est pressé"
+
+#: src/ui/pages.rs
+msgid "How long"
+msgstr "Combien de temps"
+
+#: src/ui/pages.rs
+msgid "Where"
+msgstr "Emplacement"
+
+#: src/ui/pages.rs
+msgid "Wherever the pointer is"
+msgstr "Là où se trouve le pointeur"
+
+#: src/ui/pages.rs
+msgid "Always at"
+msgstr "Toujours à"
+
+#: src/ui/pages.rs
+msgid "Pick"
+msgstr "Pointer"
+
+#: src/ui/pages.rs
+msgid "A fixed spot only works on X11. Wayland tells no program where the pointer is."
+msgstr "Un point fixe ne marche que sous X11. Wayland ne dit à aucun programme où est le pointeur."
+
+#: src/ui/pages.rs
+msgid "New profile"
+msgstr "Nouveau profil"
+
+#: src/ui/pages.rs
+msgid "Keeps all of this page under a name, such as one for each game."
+msgstr "Garde toute cette page sous un nom, par exemple un pour chaque jeu."
+
+#: src/ui/pages.rs
+msgid "Profiles"
+msgstr "Profils"
+
+#: src/ui/pages.rs
+msgid "Rename"
+msgstr "Renommer"
+
+#: src/ui/pages.rs
+msgid "Delete"
+msgstr "Supprimer"
+
+#: src/ui/pages.rs
+msgid "none yet"
+msgstr "aucun pour l'instant"
+
+#: src/ui/pages.rs
+msgid "Its own hotkey:"
+msgstr "Son raccourci :"
+
+#: src/ui/pages.rs
+msgid "Choose"
+msgstr "Choisir"
+
+#: src/ui/pages.rs
+msgid "Its own hotkey"
+msgstr "Son raccourci"
+
+#: src/ui/pages.rs
+msgid "Remove"
+msgstr "Retirer"
+
+#: src/ui/pages.rs
+msgid "It switches to this profile, whichever window is in front."
+msgstr "Il passe à ce profil, quelle que soit la fenêtre au premier plan."
+
+#: src/ui/pages.rs
+msgid "Switches to this profile, whichever window is in front. The clicks end, if they are going on."
+msgstr "Passe à ce profil, quelle que soit la fenêtre au premier plan. Les clics en cours s'arrêtent."
+
+#: src/ui/pages.rs
+msgid "It only works in this window so far. \"Read the keyboard too\" below helps, or a key of your desktop's own keyboard settings with this command: {command}"
+msgstr "Pour l'instant, il ne fonctionne que dans cette fenêtre. « Lire aussi le clavier » plus bas aide, ou une touche des réglages du clavier de votre bureau avec cette commande : {command}"
 
 #: src/ui/pages.rs
 msgid "Time between two clicks or key presses"
@@ -892,28 +1068,56 @@ msgid "As fast as possible"
 msgstr "Aussi vite que possible"
 
 #: src/ui/pages.rs
+msgid "What is held down has no time between two presses."
+msgstr "Ce qui est maintenu n'a pas de temps entre deux pressions."
+
+#: src/ui/pages.rs
 msgid "As many as the program can take. Many games count only one or two per frame."
 msgstr "Autant que le programme peut en prendre. Beaucoup de jeux n'en comptent qu'un ou deux par image."
 
 #: src/ui/pages.rs
-msgid "What to press"
-msgstr "Ce qui est pressé"
+msgid "Left"
+msgstr "Gauche"
 
 #: src/ui/pages.rs
-msgid "Alternate with a second button or key"
-msgstr "Alterner avec un second bouton ou une seconde touche"
+msgid "Middle"
+msgstr "Milieu"
 
 #: src/ui/pages.rs
-msgid "In turn: {first}, {second}. Each press counts as one."
-msgstr "À tour de rôle : {first}, {second}. Chaque appui compte pour un."
+msgid "Right"
+msgstr "Droite"
 
 #: src/ui/pages.rs
-msgid "The time above is from one press to the next."
-msgstr "Le temps ci-dessus va d'un appui au suivant."
+msgid "Another button or key:"
+msgstr "Un autre bouton ou touche :"
+
+#: src/ui/pages.rs
+msgid "Several in turn, as a sequence"
+msgstr "Plusieurs à tour de rôle, en séquence"
+
+#: src/ui/pages.rs
+msgid "Add another"
+msgstr "En ajouter un"
+
+#: src/ui/pages.rs
+msgid "All of them are held down at the same time."
+msgstr "Tous sont maintenus en même temps."
+
+#: src/ui/pages.rs
+msgid "The time is from one press to the next. 0 ms means as fast as possible."
+msgstr "Le temps va d'une pression à la suivante. 0 ms veut dire aussi vite que possible."
+
+#: src/ui/pages.rs
+msgid "The time is from one press to the next. 0 ms means the time above."
+msgstr "Le temps va d'une pression à la suivante. 0 ms veut dire le temps ci-dessus."
 
 #: src/ui/pages.rs
 msgid "Keys go to the window that is in front, not to the one below the pointer."
 msgstr "Les touches vont à la fenêtre au premier plan, pas à celle sous le pointeur."
+
+#: src/ui/pages.rs
+msgid "Again and again"
+msgstr "En boucle"
 
 #: src/ui/pages.rs
 msgid "Single click"
@@ -924,8 +1128,28 @@ msgid "Double click"
 msgstr "Double clic"
 
 #: src/ui/pages.rs
-msgid "How long"
-msgstr "Combien de temps"
+msgid "Hold it down"
+msgstr "Maintenir"
+
+#: src/ui/pages.rs
+msgid "Such as to mine, or to walk without holding the key yourself. It is let go when you stop, and while you use this window."
+msgstr "Par exemple pour miner, ou pour marcher sans maintenir la touche vous-même. C'est relâché à l'arrêt, et tant que vous utilisez cette fenêtre."
+
+#: src/ui/pages.rs
+msgid "Change"
+msgstr "Changer"
+
+#: src/ui/pages.rs
+msgid "then wait"
+msgstr "puis attendre"
+
+#: src/ui/pages.rs
+msgid "Milliseconds until the next one"
+msgstr "Millisecondes jusqu'au suivant"
+
+#: src/ui/pages.rs
+msgid "Move up"
+msgstr "Monter"
 
 #: src/ui/pages.rs
 msgid "Until I stop it"
@@ -940,40 +1164,40 @@ msgid "times"
 msgstr "fois"
 
 #: src/ui/pages.rs
-msgid "Where"
-msgstr "Emplacement"
+msgid "Stop after some time"
+msgstr "Arrêter après un certain temps"
 
 #: src/ui/pages.rs
-msgid "Wherever the pointer is"
-msgstr "Là où se trouve le pointeur"
+msgid "Too short: at least 1 s."
+msgstr "Trop court : au moins 1 s."
 
 #: src/ui/pages.rs
-msgid "Always at"
-msgstr "Toujours à"
+msgid "Pause after every"
+msgstr "Pause toutes les"
 
 #: src/ui/pages.rs
-msgid "Pick"
-msgstr "Pointer"
+msgid "times for"
+msgstr "fois pendant"
 
 #: src/ui/pages.rs
-msgid "A fixed spot only works on X11. Wayland tells no program where the pointer is."
-msgstr "Un point fixe ne marche que sous X11. Wayland ne dit à aucun programme où est le pointeur."
+msgid "only works in this window so far."
+msgstr "ne marche que dans cette fenêtre pour l'instant."
 
 #: src/ui/pages.rs
-msgid "Hotkey"
-msgstr "Raccourci"
+msgid "clicks, whichever window is in front."
+msgstr "clique, quelle que soit la fenêtre au premier plan."
 
 #: src/ui/pages.rs
 msgid "starts and stops, whichever window is in front."
 msgstr "démarre et arrête, quelle que soit la fenêtre au premier plan."
 
 #: src/ui/pages.rs
-msgid "ONLY WORKS IN THIS WINDOW SO FAR"
-msgstr "NE MARCHE QUE DANS CETTE FENÊTRE POUR L'INSTANT"
+msgid "Press it to start, and once more to stop"
+msgstr "Appuyer pour démarrer, et encore une fois pour arrêter"
 
 #: src/ui/pages.rs
-msgid "Change"
-msgstr "Changer"
+msgid "Clicks only while it is held down"
+msgstr "Clique seulement tant qu'il est maintenu"
 
 #: src/ui/pages.rs
 msgid "Heard last: {way}."
@@ -1000,32 +1224,24 @@ msgid "It also works in windows that keep every key for themselves."
 msgstr "Il marche aussi dans les fenêtres qui gardent toutes les touches pour elles."
 
 #: src/ui/pages.rs
-msgid "Second one"
-msgstr "Second"
+msgid "This needs a hotkey that the app hears itself. With a shortcut of your desktop for --toggle, it starts and stops."
+msgstr "Il faut pour cela un raccourci que l'appli entend elle-même. Un raccourci de votre bureau pour --toggle démarre et arrête."
 
 #: src/ui/pages.rs
-msgid "none yet"
-msgstr "aucun pour l'instant"
+msgid "This version of KDE Plasma doesn't tell when {key} is let go. For this, press \"Read the keyboard too\" below."
+msgstr "Cette version de KDE Plasma ne dit pas quand {key} est relâchée. Pour cela, appuyez sur « Lire aussi le clavier » plus bas."
 
 #: src/ui/pages.rs
-msgid "Left"
-msgstr "Gauche"
+msgid "KDE Plasma takes {key} for let go as soon as the app itself lets go of a key. To press keys this way, press \"Read the keyboard too\" below. Mouse buttons work without it."
+msgstr "KDE Plasma croit {key} relâchée dès que l'appli relâche elle-même une touche. Pour répéter des touches ainsi, appuyez sur « Lire aussi le clavier » plus bas. Les boutons de la souris s'en passent."
 
 #: src/ui/pages.rs
-msgid "Middle"
-msgstr "Milieu"
+msgid "KDE Plasma also takes {key} for let go when you let go of another key meanwhile, such as one to walk with. Then the clicks end. \"Read the keyboard too\" below prevents that."
+msgstr "KDE Plasma croit aussi {key} relâchée quand vous relâchez une autre touche entre-temps, par exemple pour marcher. Les clics s'arrêtent alors. « Lire aussi le clavier » plus bas évite cela."
 
 #: src/ui/pages.rs
-msgid "Right"
-msgstr "Droite"
-
-#: src/ui/pages.rs
-msgid "Another button or key:"
-msgstr "Un autre bouton ou touche :"
-
-#: src/ui/pages.rs
-msgid "Choose"
-msgstr "Choisir"
+msgid "Let go of the last key of {key} first. Otherwise your desktop doesn't tell that it was let go, and the clicks go on until you press it once more."
+msgstr "Relâchez d'abord la dernière touche de {key}. Sinon, votre bureau ne dit pas que le raccourci est relâché, et les clics continuent jusqu'à ce que vous appuyiez encore une fois."
 
 #: src/ui/pages.rs
 msgid "Everything that clicks on this box is counted. Start the clicks, and keep the pointer here to see what arrives. For a key, click here once first."
@@ -1068,20 +1284,20 @@ msgid "Whatever you choose, ways that need no permission listen as well. Each pr
 msgstr "Quel que soit votre choix, les moyens sans autorisation écoutent aussi. Chaque appui compte une fois."
 
 #: src/ui/pages.rs
-msgid " OK "
-msgstr " OK "
+msgid "In use"
+msgstr "Utilisé"
 
 #: src/ui/pages.rs
-msgid "AS WELL"
-msgstr "AUSSI"
+msgid "As well"
+msgstr "Aussi"
 
 #: src/ui/pages.rs
-msgid "PARTLY"
-msgstr "EN PARTIE"
+msgid "Partly"
+msgstr "En partie"
 
 #: src/ui/pages.rs
-msgid "NOT HERE"
-msgstr "PAS ICI"
+msgid "Not here"
+msgstr "Pas ici"
 
 #: src/ui/pages.rs
 msgid "If something doesn't work"
@@ -1112,28 +1328,20 @@ msgid "Copied"
 msgstr "Copié"
 
 #: src/ui/pages.rs
-msgid "Screen"
-msgstr "Écran"
+msgid "Text size"
+msgstr "Taille du texte"
 
 #: src/ui/pages.rs
-msgid "Retro mouse pointer in the color of the screen"
-msgstr "Pointeur de souris rétro de la couleur de l'écran"
-
-#: src/ui/pages.rs
-msgid "Retro window frame, instead of the one of your desktop"
-msgstr "Cadre de fenêtre rétro, au lieu de celui de votre bureau"
+msgid "The colors, light or dark, the font and the window frame are those of your desktop."
+msgstr "Les couleurs, claires ou sombres, la police et le cadre de la fenêtre sont ceux de votre bureau."
 
 #: src/ui/pages.rs
 msgid "Language"
 msgstr "Langue"
 
 #: src/ui/pages.rs
-msgid "Start and sounds"
-msgstr "Démarrage et sons"
-
-#: src/ui/pages.rs
-msgid "Show the welcome screen again"
-msgstr "Revoir l'écran de bienvenue"
+msgid "Sounds"
+msgstr "Sons"
 
 #: src/ui/pages.rs
 msgid "New versions"
@@ -1164,8 +1372,8 @@ msgid "Save and load the settings"
 msgstr "Enregistrer et charger les réglages"
 
 #: src/ui/pages.rs
-msgid "For another PC, or before you install the system again: the choices on this page, the hotkey, and those of the page CLICKER."
-msgstr "Pour un autre PC, ou avant de réinstaller le système : ce que vous avez choisi sur cette page et sur la page CLICKER, et le raccourci."
+msgid "For another PC, or before you install the system again: the choices on this page, the hotkey, and those of the page Clicker, with all profiles."
+msgstr "Pour un autre PC, ou avant de réinstaller le système : ce que vous avez choisi sur cette page et sur la page Clicker, avec tous les profils, et le raccourci."
 
 #: src/ui/pages.rs
 msgid "Logs"
@@ -1178,6 +1386,14 @@ msgstr "Ouvrir le dossier des journaux"
 #: src/ui/pages.rs
 msgid "Each time the app is open, a file in {folder} keeps what it did and when: which clicks it made, and what failed. The newest 60 stay."
 msgstr "À chaque ouverture de l'appli, un fichier dans {folder} garde ce qu'elle a fait et quand : quels clics elle a faits et ce qui a échoué. Les 60 plus récents restent."
+
+#: src/ui/pages.rs
+msgid "Help"
+msgstr "Aide"
+
+#: src/ui/pages.rs
+msgid "Show the welcome screen again"
+msgstr "Revoir l'écran de bienvenue"
 
 #: src/ui/pages.rs
 msgid "License"
@@ -1200,48 +1416,16 @@ msgid "Built on {day}."
 msgstr "Créée le {day}."
 
 #: src/ui/pages.rs
-msgid "Retro look, like an old computer"
-msgstr "Apparence rétro, comme un vieil ordinateur"
-
-#: src/ui/pages.rs
-msgid "Turned off, the app takes the colors, light or dark, the font and the window frame from your desktop."
-msgstr "Désactivée, l'appli prend les couleurs, claires ou sombres, la police et le cadre de fenêtre de votre bureau."
-
-#: src/ui/pages.rs
-msgid "Screen color"
-msgstr "Couleur de l'écran"
-
-#: src/ui/pages.rs
-msgid "Text size"
-msgstr "Taille du texte"
-
-#: src/ui/pages.rs
-msgid "Old-screen effects: scan lines, a glow in the middle, dark corners, and what moves in the header."
-msgstr "Effets d'ancien écran : lignes de balayage, une lueur au milieu, des coins sombres et ce qui bouge en haut."
-
-#: src/ui/pages.rs
-msgid "Old-screen effects"
-msgstr "Effets d'ancien écran"
-
-#: src/ui/pages.rs
 msgid "Translated by a program, and not checked by a person yet. If a text is unclear, switch to English. The logs and the reports stay in English."
 msgstr "Traduit par un programme et pas encore relu par une personne. Si un texte n'est pas clair, passez à l'anglais. Les journaux et les rapports restent en anglais."
 
 #: src/ui/pages.rs
-msgid "Startup screen"
-msgstr "Écran de démarrage"
+msgid "Play sounds"
+msgstr "Jouer des sons"
 
 #: src/ui/pages.rs
-msgid "Two seconds like on an old computer. Any key skips it."
-msgstr "Deux secondes comme sur un vieil ordinateur. N'importe quelle touche le passe."
-
-#: src/ui/pages.rs
-msgid "Terminal sounds"
-msgstr "Sons de terminal"
-
-#: src/ui/pages.rs
-msgid "At the start, and when the clicks begin, end or fail."
-msgstr "Au démarrage, et quand les clics commencent, finissent ou échouent."
+msgid "When the clicks begin, end or fail, and when a hotkey switches the profile."
+msgstr "Quand les clics commencent, finissent ou échouent, et quand un raccourci change de profil."
 
 #: src/ui/pages.rs
 msgid "Update by itself"
@@ -1328,8 +1512,8 @@ msgid "You can always stop it"
 msgstr "Vous pouvez toujours l'arrêter"
 
 #: src/ui/pages.rs
-msgid "Press {key} again, or move the pointer over this window: the clicks pause there, and you can press STOP."
-msgstr "Appuyez encore sur {key}, ou placez le pointeur sur cette fenêtre : les clics y font une pause, et vous pouvez appuyer sur ARRÊTER."
+msgid "Press {key} again, or move the pointer over this window: the clicks pause there, and you can press Stop."
+msgstr "Appuyez encore sur {key}, ou placez le pointeur sur cette fenêtre : les clics y font une pause, et vous pouvez appuyer sur Arrêter."
 
 #: src/ui/pages.rs
 msgid "It stays on your PC"
@@ -1344,16 +1528,8 @@ msgid "Welcome to Tux Clicker"
 msgstr "Bienvenue dans Tux Clicker"
 
 #: src/ui/pages.rs
-msgid "All of this is in Settings as well."
-msgstr "Tout ceci se trouve aussi dans les Réglages."
-
-#: src/ui/pages.rs
-msgid "How should the screen look?"
-msgstr "Quelle apparence pour l'écran ?"
-
-#: src/ui/pages.rs
-msgid "How fast, what to press, how long and where. Here you also choose the hotkey."
-msgstr "À quelle vitesse, ce qui est pressé, combien de temps et où. C'est aussi ici que vous choisissez le raccourci."
+msgid "How fast, what to press, how long and where, with a profile for each game if you like. Here you also choose the hotkey."
+msgstr "À quelle vitesse, ce qui est pressé, combien de temps et où, avec un profil par jeu si vous voulez. C'est aussi ici que vous choisissez le raccourci."
 
 #: src/ui/pages.rs
 msgid "A box that counts what arrives. Try your clicks there first."
@@ -1364,8 +1540,8 @@ msgid "Which ways to click and to hear the hotkey your PC has, and a report for 
 msgstr "Quels moyens de cliquer et d'entendre le raccourci votre PC possède, et un rapport si quelque chose ne marche pas."
 
 #: src/ui/pages.rs
-msgid "The look, the language, new versions, the logs and the licenses."
-msgstr "L'apparence, la langue, les nouvelles versions, les journaux et les licences."
+msgid "The text size, the language, the sounds, new versions, the logs and the licenses."
+msgstr "La taille du texte, la langue, les sons, les nouvelles versions, les journaux et les licences."
 
 #: src/ui/pages.rs
 msgid "Where things are"
@@ -1396,6 +1572,26 @@ msgid "Cancel"
 msgstr "Annuler"
 
 #: src/ui/pages.rs
+msgid "Press the key that should switch to the profile {name}. Any key will do, alone or with Ctrl, Shift, Alt or Super."
+msgstr "Appuyez sur la touche qui doit passer au profil {name}. Toute touche convient, seule ou avec Ctrl, Maj, Alt ou Super."
+
+#: src/ui/pages.rs
+msgid "What should this profile be called?"
+msgstr "Comment ce profil doit-il s'appeler ?"
+
+#: src/ui/pages.rs
+msgid "What should the new profile be called? It begins with the choices of now."
+msgstr "Comment le nouveau profil doit-il s'appeler ? Il commence avec les choix actuels."
+
+#: src/ui/pages.rs
+msgid "Name of the profile"
+msgstr "Nom du profil"
+
+#: src/ui/pages.rs
+msgid "Make it"
+msgstr "Créer"
+
+#: src/ui/pages.rs
 msgid "Press the key that should be pressed again and again, or click here with the mouse button that should."
 msgstr "Appuyez sur la touche à répéter, ou cliquez ici avec le bouton de la souris à répéter."
 
@@ -1416,20 +1612,20 @@ msgid "Load these settings?"
 msgstr "Charger ces réglages ?"
 
 #: src/ui/pages.rs
-msgid "They replace the choices on this page, the hotkey, and those of the page CLICKER. The settings of now are saved first, in {path}"
-msgstr "Ils remplacent ce que vous avez choisi sur cette page et sur la page CLICKER, et le raccourci. Les réglages actuels sont d'abord enregistrés, dans {path}"
+msgid "They replace the choices on this page, the hotkey, and those of the page Clicker, with all profiles. The settings of now are saved first, in {path}"
+msgstr "Ils remplacent ce que vous avez choisi sur cette page et sur la page Clicker, avec tous les profils, et le raccourci. Les réglages actuels sont d'abord enregistrés, dans {path}"
 
 #: src/ui/pages.rs
 msgid "Load them"
 msgstr "Les charger"
 
 #: src/ui/pages.rs
-msgid "Skip"
-msgstr "Passer"
+msgid "Delete the profile {name}? This can't be undone."
+msgstr "Supprimer le profil {name} ? C'est définitif."
 
 #: src/ui/pages.rs
-msgid "Licenses"
-msgstr "Licences"
+msgid "Skip"
+msgstr "Passer"
 
 #: src/ui/pages.rs
 msgid "Bundled components"
@@ -1447,69 +1643,13 @@ msgstr "Suivant"
 msgid "Back"
 msgstr "Retour"
 
-#: src/ui/start.rs
-msgid "Memory"
-msgstr "Mémoire"
+#: src/ui/profiles.rs
+msgid "Standard"
+msgstr "Standard"
 
-#: src/ui/start.rs
-msgid "Processors"
-msgstr "Processeurs"
-
-#: src/ui/start.rs
-msgid "Kernel"
-msgstr "Noyau"
-
-#: src/ui/start.rs
-msgid "Desktop"
-msgstr "Bureau"
-
-#: src/ui/start.rs
-msgid "{desktop} on {session}"
-msgstr "{desktop} sur {session}"
-
-#: src/ui/start.rs
-msgid "Any key skips this"
-msgstr "Une touche pour passer"
-
-#: src/ui/start.rs
-msgid "Tux Clicker is starting. Any key skips this."
-msgstr "Tux Clicker démarre. N'importe quelle touche passe ceci."
-
-#: src/ui/start.rs
-msgid "READY TO CLICK"
-msgstr "PRÊT À CLIQUER"
-
-#: src/ui/theme.rs
-msgid "Red"
-msgstr "Rouge"
-
-#: src/ui/theme.rs
-msgid "Orange"
-msgstr "Orange"
-
-#: src/ui/theme.rs
-msgid "Amber"
-msgstr "Ambre"
-
-#: src/ui/theme.rs
-msgid "Yellow"
-msgstr "Jaune"
-
-#: src/ui/theme.rs
-msgid "Green"
-msgstr "Vert"
-
-#: src/ui/theme.rs
-msgid "Blue"
-msgstr "Bleu"
-
-#: src/ui/theme.rs
-msgid "Indigo"
-msgstr "Indigo"
-
-#: src/ui/theme.rs
-msgid "Violet"
-msgstr "Violet"
+#: src/ui/profiles.rs
+msgid "Profile {n}"
+msgstr "Profil {n}"
 
 #: src/ui/theme.rs
 msgid "Small"
@@ -1530,18 +1670,6 @@ msgstr "Plus grand"
 #: src/ui/theme.rs
 msgid "Largest"
 msgstr "Le plus grand"
-
-#: src/ui/theme.rs
-msgid "Off"
-msgstr "Désactivé"
-
-#: src/ui/theme.rs
-msgid "Light"
-msgstr "Léger"
-
-#: src/ui/theme.rs
-msgid "Strong"
-msgstr "Fort"
 
 #: src/ui/wayland.rs
 msgid "The desktop closed the window: {e}"

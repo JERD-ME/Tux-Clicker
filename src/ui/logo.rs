@@ -1,15 +1,17 @@
-//! Tux at his mouse, next to the name. While the app clicks, so does he. Drawn for this app, in the one color of the old screen.
+//! Tux at his mouse, next to the name. He is calm as long as nothing runs. While the app clicks he is angry, and hammers on his mouse. Drawn for this app, in
+//! his own colors: black, white and orange. Only the line around him follows the look, so that his black back shows on a dark window.
 
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{Options, Resolvers, Tree};
 
 use super::canvas::Picture;
 use super::theme::{Ink, Theme};
-use crate::desk::light_of;
 
 const FILE: &str = include_str!("../../assets/tux.svg");
-const SHAPE: (i32, i32) = (296, 208);
-const COLORS: [&str; 3] = ["#5df08c", "#1f7a3f", "#07110a"]; // those in the file: his belly and all that is bright, his back, and the lines
+const SHAPE: (i32, i32) = (340, 258);
+const AROUND: &str = "#5a5a5a"; // the line around him, in the file
+/// What each pose leaves out of the file: calm, and angry with his flipper up and down.
+const WITHOUT: [&[&str]; 3] = [&["angry", "up", "down"], &["calm", "down"], &["calm", "up"]];
 
 /// A drawing as large as this.
 pub fn render(svg: &str, w: i32, h: i32) -> Option<Picture> {
@@ -21,24 +23,21 @@ pub fn render(svg: &str, w: i32, h: i32) -> Option<Picture> {
     Some(Picture { w, h, pixels })
 }
 
-/// The file has both places of his flipper, each between two marks.
-fn without(which: &str) -> String {
-    let (start, end) = (format!("<!--{which}-->"), format!("<!--/{which}-->"));
-    let mut out = String::new();
-    let mut rest = FILE;
-    while let Some(from) = rest.find(&start) {
-        let to = rest.find(&end).map_or(rest.len(), |n| n + end.len());
-        out += &rest[..from];
-        rest = &rest[to..];
-    }
-    out + rest
+/// The file has the parts of all poses, each between two marks.
+fn posed(pose: usize) -> String {
+    WITHOUT[pose].iter().fold(FILE.to_string(), |mut text, name| {
+        let (start, end) = (format!("<!--{name}-->"), format!("<!--/{name}-->"));
+        if let (Some(from), Some(to)) = (text.find(&start), text.find(&end)) {
+            text.replace_range(from..to + end.len(), "");
+        }
+        text
+    })
 }
 
 #[derive(Default)]
 pub struct Logo {
-    drawn: Option<([u32; 3], i32, i32)>,
-    /// His flipper down, and up.
-    pictures: [Option<Picture>; 2],
+    drawn: Option<(u32, i32, i32)>,
+    pictures: [Option<Picture>; WITHOUT.len()],
 }
 
 impl Logo {
@@ -46,18 +45,14 @@ impl Logo {
         high * SHAPE.0 / SHAPE.1
     }
 
+    /// pose: 0 is calm, 1 and 2 are angry.
     pub fn picture(&mut self, theme: &Theme, w: i32, h: i32, pose: usize) -> &Picture {
-        // on a bright screen the lines are the dark part, and his belly is white
-        let inks = if light_of(theme.ink(Ink::Bg)) < light_of(theme.ink(Ink::Fg)) { [Ink::Fg, Ink::Dim, Ink::Bg] } else { [Ink::Raised, Ink::Dim, Ink::Fg] };
-        let colors = inks.map(|ink| theme.ink(ink));
-        if self.drawn != Some((colors, w, h)) {
-            self.drawn = Some((colors, w, h));
-            self.pictures = ["up", "down"].map(|other| {
-                let svg = COLORS.iter().zip(colors).fold(without(other), |text, (old, new)| text.replace(old, &format!("#{new:06X}")));
-                render(&svg, w, h)
-            });
+        let around = theme.ink(Ink::Dim);
+        if self.drawn != Some((around, w, h)) {
+            *self = Logo { drawn: Some((around, w, h)), ..Logo::default() };
         }
-        self.pictures[pose & 1].get_or_insert_with(|| Picture::new(w, h))
+        let pose = pose.min(WITHOUT.len() - 1);
+        self.pictures[pose].get_or_insert_with(|| render(&posed(pose).replace(AROUND, &format!("#{around:06x}")), w, h).unwrap_or_else(|| Picture::new(w, h)))
     }
 }
 
@@ -66,9 +61,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_drawings_are_whole_and_differ() {
-        let [down, up] = ["up", "down"].map(|other| render(&without(other), 148, 104).unwrap());
-        assert!(down.pixels != up.pixels && down.pixels.iter().filter(|p| **p >> 24 == 255).count() > 3000);
+    fn all_drawings_are_whole_and_differ() {
+        let [calm, up, down] = [0, 1, 2].map(|pose| render(&posed(pose), 170, 129).unwrap());
+        for (one, other) in [(&calm, &up), (&calm, &down), (&up, &down)] {
+            assert!(one.pixels != other.pixels && one.pixels.iter().filter(|p| **p >> 24 == 255).count() > 6000);
+        }
+        assert!(FILE.contains(AROUND) && WITHOUT.iter().flat_map(|names| names.iter()).all(|name| FILE.contains(&format!("<!--/{name}-->"))));
         assert!(render(std::str::from_utf8(crate::menu_entry::ICON).unwrap(), 64, 64).is_some());
     }
 }

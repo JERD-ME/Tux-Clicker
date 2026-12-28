@@ -153,13 +153,17 @@ pub enum Msg {
     Done(Box<dyn FnOnce(&mut crate::control::Control) + Send>),
     /// The hotkey was heard on this way. true: as the first one, so this is a new press.
     Pressed(crate::system::Way, bool),
+    /// For clicks that go on only while the hotkey is held down: it is down now, or it was let go.
+    Held(bool),
+    /// The hotkey of the profile with this number was pressed.
+    Switch(u32),
     /// The way to listen with this number came to its end.
     KeyLost(u64),
     KeyChanged,
     /// The run with this number is over, with an error or nothing.
     Over(u64, Words),
-    /// Another start of the app wants something: what, the permission to come to the front, and where to say that it's done.
-    Call(String, String, Sender<()>),
+    /// Another start of the app wants something: what, the permission to come to the front or the name of a profile, and where to say whether it's done.
+    Call(String, String, Sender<bool>),
     /// From the thread that clicks, to find out whether the window keeps up.
     Beat,
     /// What GitHub said about new versions. true: the user has asked for it just now.

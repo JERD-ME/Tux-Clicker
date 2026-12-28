@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::base::{Msg, Post, Res, Trouble, failed};
 use crate::portal;
 use crate::settings::{Kept, folder, home};
+use crate::ui::{PLAN, tidy};
 use crate::words::Words;
 
 const APP: &str = "Tux Clicker";
@@ -18,8 +19,22 @@ const NAME: &str = "tux-clicker-settings.json";
 pub const BEFORE: &str = "settings-before.json";
 
 /// What goes along. All others are about this PC, such as the ways to click and what the desktop allowed, or about today, such as what GitHub said.
-const LOOK: [&str; 11] = ["retro-look", "colour", "text-size", "text-size-plain", "screen-effects", "retro-pointer", "retro-frame", "startup-screen", "terminal-sounds", "language", "updates-daily"];
-const CLICKS: [&str; 18] = ["hours", "minutes", "seconds", "milliseconds", "vary", "flat-out", "button", "press", "alternate", "second-button", "second-press", "double", "ends", "count", "place", "X", "Y", "hotkey"];
+const LOOK: [&str; 4] = ["text-size", "sounds", "language", "updates-daily"];
+/// Beside the choices for the clicks, which are those of the profile in use.
+const HOTKEYS: [&str; 3] = ["hotkey", "profiles", "profile"];
+
+fn clicks() -> Vec<&'static str> {
+    PLAN.into_iter().chain(HOTKEYS).collect()
+}
+
+/// How long the value of a setting can be: the lists have a line for each of their parts.
+fn longest(name: &str) -> usize {
+    match name {
+        "profiles" => 200_000,
+        "sequence" => 5_000,
+        _ => 500,
+    }
+}
 
 /// The names and values out of such a file.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,7 +63,7 @@ pub fn before() -> PathBuf {
 /// The settings as the text of a file.
 pub fn written(look: &Kept, clicks: &Kept) -> String {
     let some = |kept: &Kept, names: &[&str]| -> Map<String, Value> { names.iter().filter(|name| !kept.get(name).is_empty()).map(|name| (name.to_string(), kept.get(name).into())).collect() };
-    format!("{:#}\n", json!({"app": APP, "form": FORM, "look": some(look, &LOOK), "clicks": some(clicks, &CLICKS)}))
+    format!("{:#}\n", json!({"app": APP, "form": FORM, "look": some(look, &LOOK), "clicks": some(clicks, &self::clicks())}))
 }
 
 fn read(path: &Path) -> Res<Chosen> {
@@ -67,14 +82,17 @@ fn understood(text: &str) -> Res<Chosen> {
     if all["form"].as_u64().is_none_or(|form| form > FORM) {
         return failed("It was saved by a newer version of the app.");
     }
-    let some = |all: &Map<String, Value>, names: &[&'static str]| names.iter().filter_map(|name| Some((*name, all.get(*name)?.as_str().filter(|value| value.len() < 500)?.to_string()))).collect();
-    Ok(Chosen { look: some(look, &LOOK), clicks: some(clicks, &CLICKS) })
+    let kept = |all: &Map<String, Value>| Kept::of(&all.iter().filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string()))).collect::<Vec<_>>());
+    let (mut look, clicks) = (kept(look), kept(clicks));
+    tidy(&mut look);
+    let some = |kept: &Kept, names: &[&'static str]| names.iter().map(|name| (*name, kept.get(name).to_string())).filter(|(name, value)| !value.is_empty() && value.len() < longest(name)).collect();
+    Ok(Chosen { look: some(&look, &LOOK), clicks: some(&clicks, &self::clicks()) })
 }
 
 impl Chosen {
     /// Makes the settings the same as in the file. What isn't in it was never changed there. They still have to be saved.
     pub fn apply(&self, look: &mut Kept, clicks: &mut Kept) {
-        for (kept, names, new) in [(look, &LOOK[..], &self.look), (clicks, &CLICKS[..], &self.clicks)] {
+        for (kept, names, new) in [(look, &LOOK[..], &self.look), (clicks, &self::clicks()[..], &self.clicks)] {
             for name in names {
                 match new.iter().find(|one| one.0 == *name) {
                     Some((_, value)) => kept.set(name, value),
@@ -144,7 +162,7 @@ mod tests {
     fn to_another_pc_and_back() {
         let [look, clicks, other_look, other_clicks] = [(); 4].map(|()| Kept::open("no-such-file-for-the-tests"));
         let (mut look, mut clicks, mut other_look, mut other_clicks) = (hold(&look), hold(&clicks), hold(&other_look), hold(&other_clicks));
-        for (name, value) in [("colour", "amber"), ("language", "de"), ("updates-asked", "17")] {
+        for (name, value) in [("text-size", "24"), ("language", "de"), ("updates-asked", "17")] {
             look.set(name, value);
         }
         for (name, value) in [("milliseconds", "25"), ("hotkey", r#"{"code": 66, "key": "F8", "mods": ["Ctrl"]}"#), ("portal-token", "secret"), ("click-way", "x11")] {
@@ -153,15 +171,15 @@ mod tests {
         let text = written(&look, &clicks);
         assert!(!text.contains("secret") && !text.contains("x11") && !text.contains("17"), "{text}");
         let chosen = understood(&text).unwrap();
-        for (name, value) in [("terminal-sounds", "no"), ("welcomed", "yes")] {
+        for (name, value) in [("sounds", "no"), ("welcomed", "yes")] {
             other_look.set(name, value);
         }
         other_clicks.set("portal-token", "mine");
-        for name in LOOK.iter().filter(|name| **name != "terminal-sounds") {
+        for name in LOOK.iter().filter(|name| **name != "sounds") {
             other_look.set(name, "x");
         }
         chosen.apply(&mut other_look, &mut other_clicks);
-        assert_eq!((other_look.get("colour"), other_look.get("language"), other_look.get("terminal-sounds"), other_look.get("welcomed")), ("amber", "de", "", "yes"));
+        assert_eq!((other_look.get("text-size"), other_look.get("language"), other_look.get("sounds"), other_look.get("welcomed")), ("24", "de", "", "yes"));
         assert_eq!((other_clicks.get("milliseconds"), other_clicks.get("hotkey"), other_clicks.get("portal-token")), ("25", clicks.get("hotkey"), "mine"));
     }
 
@@ -172,7 +190,17 @@ mod tests {
             assert!(why(text).starts_with("This isn't a file"), "{text}");
         }
         assert!(why(r#"{"app": "Tux Clicker", "form": 2, "look": {}, "clicks": {}}"#).contains("newer version"));
-        let odd = understood(r#"{"app": "Tux Clicker", "form": 1, "look": {"colour": 3, "language": "fr", "welcomed": "no"}, "clicks": {"portal-token": "x"}}"#).unwrap();
+        let odd = understood(r#"{"app": "Tux Clicker", "form": 1, "look": {"text-size": 3, "language": "fr", "welcomed": "no"}, "clicks": {"portal-token": "x"}}"#).unwrap();
         assert_eq!((odd.look, odd.clicks), (vec![("language", "fr".to_string())], vec![]));
+    }
+
+    #[test]
+    fn a_file_of_another_version_is_understood() {
+        let file = |look: Value| understood(&json!({"app": APP, "form": 1, "look": look, "clicks": {"milliseconds": "40"}}).to_string()).unwrap();
+        let one = file(json!({"retro-look": "yes", "colour": "amber", "text-size": "28", "text-size-plain": "16", "screen-effects": "strong", "terminal-sounds": "no"}));
+        assert_eq!(one.look, [("text-size", "28".to_string()), ("sounds", "no".to_string())]);
+        let other = file(json!({"retro-look": "no", "text-size": "28", "text-size-plain": "16", "startup-screen": "no", "language": "es"}));
+        assert_eq!(other.look, [("text-size", "16".to_string()), ("language", "es".to_string())]);
+        assert_eq!(other.clicks, [("milliseconds", "40".to_string())]);
     }
 }

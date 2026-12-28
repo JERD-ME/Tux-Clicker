@@ -133,7 +133,7 @@ impl Mouse for VirtualMouse {
         0.017
     }
 
-    fn prepare(&mut self, turns: Turns) -> bool {
+    fn prepare(&mut self, turns: &Turns) -> bool {
         self.mixed = turns.has_key() && turns.has_button();
         if self.mixed && self.both.is_none() {
             self.both = Device::new(BOTH, (1..=LAST_KEY).chain(LEFT..=LAST_BUTTON), &AXES).ok();

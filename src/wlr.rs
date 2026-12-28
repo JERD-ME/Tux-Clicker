@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crate::base::{Halt, Res, failed, wait_for};
 use crate::clicks::{Mouse, Turns};
-use crate::codes::is_key;
+use crate::codes::{ALT, CTRL, Mods, SHIFT, SUPER, is_key};
 use crate::wire::{receive, send_file, text_at, u32_at, unreadable, words};
 
 const MANAGER: &str = "zwlr_virtual_pointer_manager_v1";
@@ -164,7 +164,7 @@ impl Mouse for VirtualPointer {
         0.0
     }
 
-    fn prepare(&mut self, turns: Turns) -> bool {
+    fn prepare(&mut self, turns: &Turns) -> bool {
         self.mixed = turns.has_key() && turns.has_button();
         if turns.has_key() && self.keyboard.is_none() {
             self.keyboard = VirtualKeyboard::new().ok();
@@ -218,6 +218,8 @@ const NEXT: u32 = 6;
 struct VirtualKeyboard {
     desk: Wayland,
     mine: u32,
+    /// Those that it holds down. The desktop wants to be told of them in addition to their keys.
+    mods: Mods,
 }
 
 impl VirtualKeyboard {
@@ -241,12 +243,18 @@ impl VirtualKeyboard {
         desk.send(first, 0, &words().u32(SEATS).u32(mine).0)?; // create_virtual_keyboard
         send_file(&desk.wire, &message(mine, 0, &words().u32(1).u32(size).0), file.as_fd())?; // keymap. The file goes beside the words
         desk.settle()?;
-        Ok(VirtualKeyboard { desk, mine })
+        Ok(VirtualKeyboard { desk, mine, mods: Mods(0) })
     }
 
     fn press(&mut self, code: u16, down: bool) -> Res<()> {
         self.desk.catch_up()?;
         self.desk.send(self.mine, 1, &words().u32(now()).u32(code as u32).u32(down as u32).0)?;
+        if let Some(one) = Mods::of_key(code) {
+            self.mods = self.mods.with(one, down);
+            // the bits that all keyboard layouts of X11 and Wayland have for them
+            let bits = [(SHIFT, 1u32), (CTRL, 4), (ALT, 8), (SUPER, 64)].iter().filter(|(one, _)| self.mods.has(*one)).map(|(_, bit)| bit).sum();
+            self.desk.send(self.mine, 2, &words().u32(bits).u32(0).u32(0).u32(0).0)?; // modifiers
+        }
         Ok(())
     }
 

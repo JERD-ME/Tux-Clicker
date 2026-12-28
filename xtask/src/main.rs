@@ -18,7 +18,7 @@ cargo xtask build [x86_64] [aarch64]         makes dist/Tux_Clicker-<processor>.
 cargo xtask translate [--check]              puts new texts of the code into languages/, or only says what is missing there
 cargo xtask licenses [--check]               writes assets/licenses.txt, or only says whether it is up to date
 cargo xtask test-x11 <AppImage> [part]...    the clicks, the hotkey, the looks and the sounds, on the X server of DISPLAY
-cargo xtask test-settings <AppImage> [part]...    the welcome screen, the languages, the updates and all else on the page SETTINGS
+cargo xtask test-settings <AppImage> [part]...    the welcome screen, the languages, the updates and all else on the page Settings
 cargo xtask test-update <AppImage> <AppImage>    whether the first one updates itself to the second one, which was made from this source
 cargo xtask test-distros <image>...          the AppImage in dist/, or that of APPIMAGE_FILE, in containers of distros";
 

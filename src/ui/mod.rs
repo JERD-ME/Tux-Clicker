@@ -8,10 +8,10 @@ mod logo;
 mod pad;
 mod pages;
 mod pointer;
+mod profiles;
 pub mod reader;
 mod scene;
 mod slots;
-mod start;
 mod theme;
 mod wayland;
 mod window;
@@ -22,21 +22,25 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use crate::base::{Bell, Msg, Post, Res, failed, wait_for};
-use crate::desk::{self, Desk};
+use crate::clicks::How;
+use crate::desk;
 use crate::instance::Only;
 use crate::logs;
 use crate::menu_entry;
 use crate::system::Way;
 use app::App;
 use canvas::Picture;
+pub use profiles::PLAN;
+pub use theme::tidy;
+use slots::Target;
 use theme::Theme;
 use window::Window;
 
-/// Whether the letters of the old screen have this one.
+/// Whether the font in the program has this letter.
 #[cfg(test)]
 pub fn font_has(letter: char) -> bool {
-    thread_local!(static RETRO: canvas::Letters = canvas::Letters::retro());
-    RETRO.with(|letters| letters.has(letter))
+    thread_local!(static OWN: canvas::Letters = canvas::Letters::own());
+    OWN.with(|letters| letters.has(letter))
 }
 
 /// Everything in the window that can be used.
@@ -49,45 +53,59 @@ pub enum Id {
     // the menu, and what it opens
     Page(u8),
     Bar,
-    // the page CLICKER
+    // the page Clicker
+    /// By its number.
+    Profile(u32),
+    NewProfile,
+    Rename,
+    Delete,
+    /// The key that switches to a profile, and to have none.
+    SwitchKey,
+    NoSwitchKey,
     Hours,
     Minutes,
     Seconds,
     Millis,
     Vary,
     FlatOut,
-    /// For the first or the second one that gets pressed (0 or 1): a mouse button. 0: the key or button that the user chose.
-    Button(u8, u16),
-    ChoosePress(u8),
-    /// Two in turn.
-    Alternate,
-    Double(bool),
-    /// Whether it ends after some clicks.
-    Ends(bool),
+    /// A mouse button to press. 0: the key or button that the user chose.
+    Button(u16),
+    Choose(Target),
+    /// Several in turn, and what belongs to one of them.
+    Sequence,
+    Wait(u8),
+    StepUp(u8),
+    StepOut(u8),
+    How(How),
+    Ends(Ends),
     Count,
+    EndHours,
+    EndMinutes,
+    EndSeconds,
+    /// To rest again and again, after how many clicks, and how long.
+    Rests,
+    RestAfter,
+    RestSeconds,
+    RestMillis,
     /// Whether it is always at one spot.
     Place(bool),
     SpotX,
     SpotY,
     Pick,
     ChangeKey,
+    /// Whether the clicks go on only while the hotkey is held down.
+    WhileDown(bool),
     Games,
-    // the page TEST PAD
+    // the page Test pad
     Pad,
     Reset,
-    // the page SYSTEM
+    // the page System
     /// For clicks, or for the hotkey. None: automatic.
     Way(bool, Option<Way>),
     CopyReport,
     CopyCommand,
-    // the page SETTINGS
-    Retro,
-    Colour(u8),
+    // the page Settings
     Size(u8),
-    Effect(u8),
-    Pointer,
-    Frame,
-    Startup,
     Sounds,
     /// Its place among all.
     Language(u8),
@@ -119,6 +137,19 @@ pub enum Id {
     Own(bool),
     /// Yes, to what a box asks.
     Yes,
+    /// To type the name of a profile.
+    Name,
+}
+
+/// When the clicks end by themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Ends {
+    #[default]
+    Never,
+    /// After so many.
+    Count,
+    /// After so much time.
+    Time,
 }
 
 impl Id {
@@ -126,22 +157,23 @@ impl Id {
     fn group(self) -> Option<u8> {
         Some(match self {
             Id::Page(_) => 0,
-            Id::Button(0, _) => 1,
-            Id::Button(..) => 12,
-            Id::Double(_) => 2,
+            Id::Button(_) => 1,
+            Id::How(_) => 2,
             Id::Ends(_) => 3,
             Id::Place(_) => 4,
             Id::Way(true, _) => 5,
             Id::Way(false, _) => 6,
-            Id::Colour(_) => 7,
-            Id::Size(_) => 8,
-            Id::Effect(_) => 9,
-            Id::Language(_) => 10,
-            Id::Own(_) => 11,
+            Id::Size(_) => 7,
+            Id::Language(_) => 8,
+            Id::Own(_) => 9,
+            Id::Profile(_) => 10,
+            Id::WhileDown(_) => 11,
             _ => return None,
         })
     }
 }
+
+const DESK: Duration = Duration::from_secs(2); // so long the first picture waits for the desktop to say how it looks
 
 fn open(theme: &Theme) -> Res<Box<dyn Window>> {
     let icon = std::str::from_utf8(menu_entry::ICON).unwrap_or_default();
@@ -149,13 +181,13 @@ fn open(theme: &Theme) -> Res<Box<dyn Window>> {
     let there = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
     let mut trouble = None;
     if there("WAYLAND_DISPLAY") || there("WAYLAND_SOCKET") {
-        match wayland::Wayland::open("Tux Clicker", theme.size, theme.own_frame(), &icons) {
+        match wayland::Wayland::open("Tux Clicker", theme.size, &icons) {
             Ok(window) => return Ok(Box::new(window)),
             Err(e) => trouble = Some(e),
         }
     }
     if there("DISPLAY") {
-        return Ok(Box::new(x11::X11::open("Tux Clicker", theme.size, theme.own_frame(), &icons)?));
+        return Ok(Box::new(x11::X11::open("Tux Clicker", theme.size, &icons)?));
     }
     trouble.map_or_else(|| failed("No desktop was found. DISPLAY and WAYLAND_DISPLAY are both empty."), Err)
 }
@@ -187,12 +219,18 @@ pub fn main(only: &Only) -> Res<()> {
     let post = Post::new(to, bell.clone());
     wait_for_the_end(post.clone());
     let mut theme = Theme::open();
-    if theme.wants_plain {
-        // most answer in a few hundredths of a second. From one that hangs, the look comes later
-        let (give, look) = channel();
-        std::thread::spawn(move || give.send(Box::new(desk::ask())));
-        theme.dress(look.recv_timeout(Duration::from_secs(2)).map_or_else(|_| Desk::default(), |desk| *desk));
+    // Most desktops answer in a few hundredths of a second. From one that hangs, the look comes later
+    let (give, look) = channel();
+    let teller = post.clone();
+    std::thread::spawn(move || {
+        if let Err(late) = give.send(Box::new(desk::ask())) {
+            teller.send(Msg::Desk(late.0));
+        }
+    });
+    if let Ok(desk) = look.recv_timeout(DESK) {
+        theme.dress(*desk);
     }
+    drop(look);
     let window = open(&theme)?;
     let mut app = App::new(window, theme, post.clone());
     if let Err(e) = only.listen(post) {

@@ -4,7 +4,7 @@ use std::os::fd::BorrowedFd;
 
 use kbvm::Keysym;
 
-use super::canvas::{Canvas, Picture, Rect};
+use super::canvas::{Canvas, Rect};
 use super::pointer::Shape;
 use crate::base::Res;
 use crate::codes::Mods;
@@ -51,13 +51,6 @@ pub struct Edges {
     pub bottom: bool,
 }
 
-pub enum Cursor {
-    /// Our own, with the pixel that is hit.
-    Drawn(Picture, i32, i32),
-    /// The one of the desktop.
-    Usual(Shape),
-}
-
 pub trait Window {
     fn file(&self) -> BorrowedFd<'_>;
     /// What happened meanwhile. It doesn't wait.
@@ -74,7 +67,7 @@ pub trait Window {
     /// Whether the desktop wants another picture already.
     fn ready(&self) -> bool;
     fn show(&mut self, canvas: &Canvas, part: Rect) -> Res<()>;
-    fn cursor(&mut self, cursor: Cursor);
+    fn cursor(&mut self, shape: Shape);
     /// The desktop moves it from here on, so snapping and several screens work as with every other window.
     fn drag(&mut self);
     fn pull(&mut self, edges: Edges);
@@ -88,13 +81,11 @@ pub trait Window {
     fn paste(&mut self);
     /// What the portal calls this window, so that a window of the desktop can belong to it. Empty: it has no name.
     fn name(&mut self) -> String;
-    /// Our own frame, or the desktop's.
-    fn frame(&mut self, own: bool);
 }
 
 /// The size a window opens with. Smaller on a small screen, where a title bar and the desktop's own panel need room as well.
 pub fn first_size(text_size: i32, room: Option<(i32, i32)>) -> (i32, i32) {
-    let (w, h) = (940 * text_size / 20, 860 * text_size / 20);
+    let (w, h) = (960 * text_size / 20, 920 * text_size / 20);
     room.filter(|(rw, rh)| *rw > 300 && *rh > 300).map_or((w, h), |(rw, rh)| (w.min(rw), h.min(rh - 90)))
 }
 
@@ -102,7 +93,7 @@ pub fn least_size(text_size: i32) -> (i32, i32) {
     (640 * text_size / 20, 420 * text_size / 20)
 }
 
-/// Desktops that arrange the windows themselves draw next to no frame, and there theirs stays.
+/// Desktops that arrange the windows themselves draw next to no frame, and windows have none of their own there either.
 pub fn is_tiling() -> bool {
     const TILING: [&str; 16] =
         ["sway", "i3", "hyprland", "niri", "river", "qtile", "bspwm", "dwm", "dwl", "awesome", "xmonad", "herbstluftwm", "leftwm", "spectrwm", "gamescope", "mango"];
