@@ -15,7 +15,7 @@ An auto clicker for Linux desktops, on X11 and Wayland, in one file (an AppImage
 - It never clicks on its own window, except on the test pad
 - In English, Deutsch, Español, Français and Português (Brasil)
 
-**This is version 1.2.**
+**This is version 1.1.**
 
 ![The page Clicker, with everything that can be chosen for the clicks](assets/window.png)
 

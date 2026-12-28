@@ -1,6 +1,6 @@
 [package]
 name = "tux-clicker"
-version = "1.2.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.95"
 description = "An auto clicker for Linux desktops, on X11 and Wayland"
