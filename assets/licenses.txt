@@ -681,7 +681,7 @@ Public License instead of this License.  But first, please read
 Bundled components
 ==============================================================================
 
-VT323 (font): OFL-1.1
+Inter (font): OFL-1.1
 Rust standard library 1.100.1: MIT OR Apache-2.0
 musl (C library): MIT and others
 accesskit 0.25.2: MIT OR Apache-2.0
@@ -830,10 +830,10 @@ zvariant 5.15.1: MIT
 zvariant_utils 4.2.0: MIT
 
 ==============================================================================
-The font VT323: SIL Open Font License
+The font Inter: SIL Open Font License
 ==============================================================================
 
-Copyright 2011, The VT323 Project Authors (peter.hull@oikoi.com)
+Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

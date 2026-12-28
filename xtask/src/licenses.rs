@@ -108,14 +108,14 @@ pub fn work(only_check: bool) -> Res<()> {
     let crates = in_program()?;
     let version = said(Command::new("rustc").arg("--version").current_dir(here()))?;
     let version = version.split(" (").next().unwrap_or_default().replace("rustc", "Rust standard library");
-    let mut components = vec!["VT323 (font): OFL-1.1".to_string(), format!("{version}: MIT OR Apache-2.0"), "musl (C library): MIT and others".into()];
+    let mut components = vec!["Inter (font): OFL-1.1".to_string(), format!("{version}: MIT OR Apache-2.0"), "musl (C library): MIT and others".into()];
     components.extend(crates.iter().map(|one| format!("{} {}: {}", one.name, one.version, one.license.replace('/', " OR "))));
     let rust = PathBuf::from(said(Command::new("rustc").args(["--print", "sysroot"]).current_dir(here()))?.trim()).join("share/doc/cargo/LICENSE-MIT");
     let read = |path: &Path| fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
     let mut parts = vec![
         ("Tux Clicker: GNU General Public License, version 3 or any later version".to_string(), read(&here().join("LICENSE"))?),
         ("Bundled components".into(), components.join("\n")),
-        ("The font VT323: SIL Open Font License".into(), read(&here().join("assets/fonts/OFL.txt"))?),
+        ("The font Inter: SIL Open Font License".into(), read(&here().join("assets/fonts/OFL.txt"))?),
         ("The standard library of Rust: MIT License".into(), read(&rust)?),
         ("The C library musl: MIT License and others".into(), read(Path::new(MUSL))?),
     ];

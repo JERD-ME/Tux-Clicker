@@ -40,6 +40,12 @@ impl Kept {
         Arc::new(Mutex::new(Kept { path, all, changed: false, failed: None }))
     }
 
+    /// Settings that are in no file.
+    pub fn of(all: &[(String, String)]) -> Kept {
+        let all = all.iter().map(|(name, value)| (USUAL.into(), name.clone(), value.clone())).collect();
+        Kept { path: PathBuf::new(), all, changed: false, failed: None }
+    }
+
     pub fn get(&self, name: &str) -> &str {
         self.all.iter().find(|(section, n, _)| section == USUAL && n == name).map_or("", |(.., value)| value)
     }
@@ -171,7 +177,7 @@ mod tests {
         std::fs::write(&folder, "in the way").unwrap();
         let path = folder.join("look.conf");
         let mut kept = Kept { path: path.clone(), all: vec![], changed: false, failed: None };
-        kept.set("colour", "amber");
+        kept.set("text-size", "24");
         kept.save();
         assert!(kept.changed && kept.failed.is_some());
         std::fs::remove_file(&folder).unwrap();

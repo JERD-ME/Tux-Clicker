@@ -1,4 +1,5 @@
-//! Short sounds like those of an old terminal, as in Tux Crew. All of them are computed here, no recording is used. On until the user turns them off.
+//! Short, soft notes that say when the clicks begin and end, for whoever looks at another window. All of them are computed here, no recording is used.
+//! On until the user turns them off.
 
 use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
@@ -10,61 +11,63 @@ use crate::base::hold;
 use crate::desk::run;
 use crate::instance;
 
-const RATE: u32 = 22050;
-const LOUD: f64 = 0.12; // of full scale: quieter than speech
-const DEEP: f64 = 0.22; // the same for a deep sound, which the ear hears as quieter
+const RATE: u32 = 44100;
+const LOUD: f64 = 0.16; // of full scale: quieter than speech
+const RISE: f64 = 0.006; // seconds until a note is at its loudest. Without it, it would begin with a crack
 const PLAYERS: [&str; 3] = ["paplay", "pw-play", "aplay"]; // from the sound server that is there, else straight to the sound card
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sound {
-    /// The app starts.
-    Start,
     /// The clicks begin.
     On,
     /// They are over.
     Off,
+    /// The hotkey of a profile switched to it.
+    Switch,
     Fail,
 }
 
-/// From this pitch to that one in Hz, seconds, and how much of a square wave is in it. 0 Hz: a pause.
-type Tone = (f64, f64, f64, f64);
-
 impl Sound {
-    fn tones(self) -> &'static [Tone] {
+    /// Two notes, one after the other: the pitch in Hz, and when each begins, in seconds. Then how long the last one lasts.
+    fn notes(self) -> ([(f64, f64); 2], f64) {
         match self {
-            Sound::Start => &[(58.0, 58.0, 0.10, 0.2), (196.0, 392.0, 0.16, 0.5), (0.0, 0.0, 0.05, 0.0), (784.0, 784.0, 0.07, 0.6), (0.0, 0.0, 0.03, 0.0), (1047.0, 1047.0, 0.12, 0.6)],
-            Sound::On => &[(659.0, 659.0, 0.07, 0.6), (0.0, 0.0, 0.03, 0.0), (988.0, 988.0, 0.10, 0.6)],
-            Sound::Off => &[(988.0, 988.0, 0.07, 0.6), (0.0, 0.0, 0.03, 0.0), (659.0, 659.0, 0.14, 0.6)],
-            Sound::Fail => &[(220.0, 220.0, 0.14, 0.9), (0.0, 0.0, 0.05, 0.0), (165.0, 165.0, 0.24, 0.9)],
+            Sound::On => ([(587.3, 0.0), (880.0, 0.09)], 0.26),
+            Sound::Off => ([(880.0, 0.0), (587.3, 0.09)], 0.26),
+            Sound::Switch => ([(784.0, 0.0), (784.0, 0.1)], 0.16),
+            Sound::Fail => ([(329.6, 0.0), (246.9, 0.15)], 0.36),
         }
-    }
-
-    fn loud(self) -> f64 {
-        if self == Sound::Fail { DEEP } else { LOUD }
     }
 
     fn name(self) -> &'static str {
         match self {
-            Sound::Start => "start",
             Sound::On => "on",
             Sound::Off => "off",
+            Sound::Switch => "switch",
             Sound::Fail => "fail",
         }
     }
 }
 
-fn samples(sound: Sound) -> Vec<i16> {
-    let (mut out, mut turn) = (vec![], 0.0);
-    for &(low, high, seconds, hard) in sound.tones() {
-        let n = (RATE as f64 * seconds) as usize;
-        for i in 0..n {
-            turn += (low + (high - low) * i as f64 / n as f64) / RATE as f64;
-            let sine = (TAU * turn).sin();
-            let edge = (i as f64 / 60.0).min((n - i) as f64 / 200.0).min(1.0); // without it every tone would begin and end with a crack
-            out.push(if low > 0.0 { (32767.0 * sound.loud() * edge * (sine * (1.0 - hard) + (4.0 * sine).tanh() * hard)) as i16 } else { 0 });
-        }
+/// A note as of a bell bar, this long after it was struck. It has died away after so many seconds.
+fn note(pitch: f64, after: f64, long: f64) -> f64 {
+    if !(0.0..long).contains(&after) {
+        return 0.0;
     }
-    out
+    let turn = TAU * pitch * after;
+    let shape = (after / RISE).min(1.0) * (-4.0 * after / long).exp() * (1.0 - after / long);
+    shape * (turn.sin() + 0.25 * (2.0 * turn).sin() * (-8.0 * after / long).exp())
+}
+
+fn samples(sound: Sound) -> Vec<i16> {
+    let (notes, long) = sound.notes();
+    let end = notes[1].1 + long;
+    (0..(RATE as f64 * end) as usize)
+        .map(|n| {
+            let time = n as f64 / RATE as f64;
+            let all: f64 = notes.iter().map(|(pitch, start)| note(*pitch, time - start, long)).sum();
+            (32767.0 * LOUD * all) as i16
+        })
+        .collect()
 }
 
 /// A WAV file: one channel, 16 bits.
@@ -167,15 +170,15 @@ mod tests {
 
     #[test]
     fn the_sounds_are_short_and_quiet_and_wait_for_each_other() {
-        for sound in [Sound::Start, Sound::On, Sound::Off, Sound::Fail] {
+        for sound in [Sound::On, Sound::Off, Sound::Switch, Sound::Fail] {
             let all = samples(sound);
-            assert!((0.1..0.7).contains(&(all.len() as f64 / RATE as f64)), "{sound:?}");
+            assert!((0.1..0.6).contains(&(all.len() as f64 / RATE as f64)), "{sound:?}");
             let loudest = all.iter().map(|s| s.unsigned_abs()).max().unwrap();
             assert!((2000..8000).contains(&loudest), "{sound:?} {loudest}");
             assert!(all[0].abs() < 100 && all[all.len() - 1].abs() < 100, "it would crack");
         }
         let mut turn = Turn { busy: false, next: None };
-        assert!(turn.add(Sound::Start) && !turn.add(Sound::On) && turn.take() == Some(Sound::On));
+        assert!(turn.add(Sound::Switch) && !turn.add(Sound::On) && turn.take() == Some(Sound::On));
         assert!(!turn.add(Sound::On) && !turn.add(Sound::Off) && turn.take() == Some(Sound::Off));
         assert!(turn.take().is_none() && turn.add(Sound::Fail));
 

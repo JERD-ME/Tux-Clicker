@@ -48,8 +48,8 @@ use wayland_protocols::xdg::shell::client::{
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1, xdg_toplevel_icon_v1::XdgToplevelIconV1};
 
 use super::canvas::{Canvas, Picture, Rect, rect};
-use super::pointer::Shape;
-use super::window::{Cursor, Edges, Event, Key, Window, first_size, is_tiling, least_size};
+use super::pointer::{self, Shape};
+use super::window::{Edges, Event, Key, Window, first_size, is_tiling, least_size};
 use crate::base::{Res, Trouble, failed};
 use crate::codes::{ALT, CTRL, LEFT, Mods, SHIFT, SUPER, X_OFFSET};
 use crate::portal::APP;
@@ -163,6 +163,8 @@ struct State {
     scrolled: f64,
     // clipboard
     copied: String,
+    /// It is there while the clipboard has that.
+    source: Option<WlDataSource>,
     offers: HashMap<u32, Vec<String>>,
     offer: Option<WlDataOffer>,
     /// By which other programs know the window.
@@ -214,14 +216,13 @@ pub struct Wayland {
     called: Option<Instant>,
     clipboard: Option<(WlDataDeviceManager, WlDataDevice)>,
     cursor_surface: WlSurface,
-    cursor: Option<Cursor>,
+    cursor: Option<Shape>,
     cursor_buffer: Option<Buffer>,
     shapes: Option<WpCursorShapeManagerV1>,
-    own_frame: bool,
 }
 
 impl Wayland {
-    pub fn open(title: &str, text_size: i32, own_frame: bool, icon: &[Picture]) -> Res<Wayland> {
+    pub fn open(title: &str, text_size: i32, icon: &[Picture]) -> Res<Wayland> {
         let Ok(connection) = Connection::connect_to_env() else { return failed("The Wayland desktop doesn't answer.") };
         let (globals, queue) = registry_queue_init::<State>(&connection)?;
         let q = queue.handle();
@@ -283,6 +284,7 @@ impl Wayland {
             steps: None,
             scrolled: 0.0,
             copied: String::new(),
+            source: None,
             offers: HashMap::new(),
             offer: None,
             name: String::new(),
@@ -307,9 +309,8 @@ impl Wayland {
             clipboard,
             cursor: None,
             cursor_buffer: None,
-            own_frame,
         };
-        new.frame(own_frame);
+        new.prepare();
         if let Some(manager) = bound::<XdgToplevelIconManagerV1>(&globals, &q) {
             // without this, desktops only know the icon of apps that have a menu entry
             let one = manager.create_icon(&q, ());
@@ -341,6 +342,15 @@ impl Wayland {
         Ok(())
     }
 
+    /// The frame is that of the desktop, if it has one for its windows.
+    fn prepare(&self) {
+        if let Some(decoration) = &self.role.decoration {
+            decoration.set_mode(Mode::ServerSide);
+        }
+        let least = least_size(self.state.text_size);
+        self.role.toplevel.set_min_size(least.0, least.1);
+    }
+
     fn activate(&self, token: &str) {
         if let Some(activation) = self.activation.as_ref().filter(|_| !token.is_empty()) {
             activation.activate(token.into(), &self.state.surface);
@@ -363,7 +373,7 @@ impl Wayland {
         }
         (state.configured, state.waiting) = (false, false);
         state.buffers.clear();
-        self.frame(self.own_frame);
+        self.prepare();
         self.appear()
     }
 
@@ -378,10 +388,10 @@ impl Wayland {
     }
 
     fn put_cursor(&mut self) {
-        let (Some(pointer), Some(cursor)) = (self.state.pointer.clone(), &self.cursor) else { return };
+        let (Some(pointer), Some(shape)) = (self.state.pointer.clone(), self.cursor) else { return };
         let q = self.queue.handle();
         let serial = self.state.enter_serial;
-        if let (Cursor::Usual(shape), Some(manager)) = (cursor, &self.shapes) {
+        if let Some(manager) = &self.shapes {
             use wp_cursor_shape_device_v1::Shape as Its;
             let device = self.state.shape_device.get_or_insert_with(|| manager.get_pointer(&pointer, &q, ()));
             let its = match shape {
@@ -393,8 +403,10 @@ impl Wayland {
                 Shape::Rising => Its::NeswResize,
             };
             device.set_shape(serial, its);
-        } else if let Cursor::Drawn(picture, x, y) = cursor {
-            let scale = self.state.scale.ceil() as i32;
+            return;
+        }
+        let scale = self.state.scale.ceil() as i32;
+        if let Some((picture, x, y)) = pointer::load(shape, scale) {
             let (w, h) = ((picture.w + scale - 1) / scale * scale, (picture.h + scale - 1) / scale * scale); // desktops want whole pixels of the look
             let Ok(mut buffer) = self.buffer(w, h) else { return };
             for y in 0..picture.h {
@@ -482,7 +494,7 @@ impl Window for Wayland {
     }
 
     fn wants_frame(&self) -> bool {
-        !self.state.decorated && (self.own_frame || !is_tiling())
+        !self.state.decorated && !is_tiling()
     }
 
     fn ready(&self) -> bool {
@@ -536,8 +548,8 @@ impl Window for Wayland {
         Ok(())
     }
 
-    fn cursor(&mut self, cursor: Cursor) {
-        self.cursor = Some(cursor);
+    fn cursor(&mut self, shape: Shape) {
+        self.cursor = Some(shape);
         self.put_cursor();
     }
 
@@ -591,17 +603,23 @@ impl Window for Wayland {
                 source.offer(kind.into());
             }
             device.set_selection(Some(&source), self.state.serial);
+            self.state.source = Some(source);
         }
     }
 
     fn paste(&mut self) {
+        if self.state.source.is_some() {
+            // nobody would write it while we wait below
+            self.state.events.push(Event::Pasted(self.state.copied.clone()));
+            return;
+        }
         let Some(offer) = &self.state.offer else { return };
         let Some(kind) = self.state.offers.get(&offer.id().protocol_id()).and_then(|kinds| PLAIN.iter().find(|p| kinds.iter().any(|k| k == *p))) else { return };
         let Ok((from, to)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC) else { return };
         offer.receive(kind.to_string(), to.as_fd());
         drop(to);
         let _ = self.queue.flush();
-        // Numbers are short, so what doesn't come at once isn't one. If it is our own text, nobody writes it while we wait here, but that has no numbers in it
+        // Numbers and names are short, so what doesn't come at once isn't one
         if crate::base::wait_for(&[from.as_fd()], Some(0.3))[0] {
             let mut data = [0u8; 256];
             if let Ok(got) = std::fs::File::from(from).read(&mut data) {
@@ -618,15 +636,6 @@ impl Window for Wayland {
             old.destroy();
         }
         if self.queue.roundtrip(&mut self.state).is_err() || self.state.name.is_empty() { String::new() } else { format!("wayland:{}", self.state.name) }
-    }
-
-    fn frame(&mut self, own: bool) {
-        self.own_frame = own;
-        if let Some(decoration) = &self.role.decoration {
-            decoration.set_mode(if own { Mode::ClientSide } else { Mode::ServerSide });
-        }
-        let least = least_size(self.state.text_size);
-        self.role.toplevel.set_min_size(least.0, least.1);
     }
 }
 
@@ -991,7 +1000,11 @@ impl Dispatch<WlDataSource, ()> for State {
                 let text = s.copied.clone();
                 std::thread::spawn(move || std::fs::File::from(fd).write_all(text.as_bytes())); // whoever wants it may take their time
             }
-            wl_data_source::Event::Cancelled => source.destroy(),
+            // another program has copied something, or this one has once more
+            wl_data_source::Event::Cancelled => {
+                s.source.take_if(|now| now == source);
+                source.destroy();
+            }
             _ => {}
         }
     }

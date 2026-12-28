@@ -1,8 +1,8 @@
-//! What the user's own desktop looks like, as far as an app can find out: light or dark, its colors and its font. Only asked while the retro look is off.
+//! What the user's own desktop looks like, as far as an app can find out: light or dark, its colors, its font, and whether things may move.
 //!
 //! KDE Plasma: from its files. The colors are written there, or only the name of a scheme. GNOME and its relatives, Xfce and others: whether it is dark
 //! and the accent come from the portal, which is the way that is meant for apps, and the rest from the settings and the theme of the desktop. LXQt: from
-//! its file. A desktop that says nothing gets neutral light colors. The way it is found out is that of Tux Crew.
+//! its file. A desktop that says nothing gets neutral light colors.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -57,6 +57,8 @@ pub struct Desk {
     pub fonts: Vec<Place>,
     /// 0: not known.
     pub points: f64,
+    /// Whoever uses it wants no animations.
+    pub still: bool,
 }
 
 // ---- colors ----
@@ -232,6 +234,10 @@ impl Portal {
         }
     }
 
+    fn still(&self) -> bool {
+        self.ask("reduced-motion").is_some_and(|value| matches!(inside(&value), Value::U32(1)))
+    }
+
     fn accent(&self) -> Option<u32> {
         let value = self.ask("accent-color")?;
         let Value::Structure(parts) = inside(&value) else { return None };
@@ -324,10 +330,10 @@ pub fn ask() -> Desk {
     let lxqt = if is("LXQT") { Sections::file("lxqt/lxqt.conf") } else { Sections::default() };
     let own = |name: &str| hex(lxqt.get("Palette", name));
     let mut colors = whole(own("window_color"), own("window_text_color"), own("base_color"), own("text_color"), own("highlight_color")).or_else(|| if is("KDE") { of_kde(&kde) } else { None });
-    let (mut dark, mut accent) = (None, None);
+    let (mut dark, mut accent, mut still) = (None, None, false);
     if colors.is_none() {
         let portal = Portal(Bus::patient(PATIENCE).ok());
-        (dark, accent) = (portal.dark(), portal.accent());
+        (dark, accent, still) = (portal.dark(), portal.accent(), portal.still());
         let name = of_gtk("gtk-theme", "gtk-theme-name", "/Net/ThemeName");
         if dark.is_none() && gnome {
             dark = match setting("color-scheme").as_str() {
@@ -347,12 +353,18 @@ pub fn ask() -> Desk {
         }
     }
 
+    still |= if is("KDE") {
+        kde.get("KDE", "AnimationDurationFactor").parse() == Ok(0.0)
+    } else {
+        matches!(of_gtk("enable-animations", "gtk-enable-animations", "/Gtk/EnableAnimations").as_str(), "false" | "0")
+    };
+
     let kde_font = if is("KDE") { Some(kde.get("General", "font")).filter(|f| !f.is_empty()).unwrap_or("Noto Sans,10") } else { "" };
     let said = [lxqt.get("Qt", "font"), kde_font].into_iter().find(|f| !f.is_empty()).map_or_else(|| of_gtk("font-name", "gtk-font-name", "/Gtk/FontName"), String::from);
     let (name, points) = letters(&said);
     // X11 has one number for the size of everything. Elsewhere GNOME keeps that of the letters for itself
     let larger = if gnome && crate::system::wayland() { setting("text-scaling-factor").parse::<f64>().unwrap_or(1.0).clamp(0.5, 3.0) } else { 1.0 };
-    Desk { dark: colors.as_ref().map_or(dark == Some(true), is_dark), accent: accent.or(colors.and_then(|c| c.accent)), colors, fonts: places(&name), points: points * larger }
+    Desk { dark: colors.as_ref().map_or(dark == Some(true), is_dark), accent: accent.or(colors.and_then(|c| c.accent)), colors, fonts: places(&name), points: points * larger, still }
 }
 
 /// Asks in a thread of its own, and tells the window.

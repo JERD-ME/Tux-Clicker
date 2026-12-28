@@ -1,4 +1,4 @@
-//! Which key starts and stops, what keys are called, and what gets pressed.
+//! Which keys start and stop and switch, what keys are called, and what gets pressed.
 
 use std::fmt;
 
@@ -118,6 +118,23 @@ pub fn key_names(code: u16, sign: Keysym, shown: impl Fn(char) -> bool) -> (Stri
     (if name.is_empty() { format!("Key {code}") } else { name.into() }, xkb.into())
 }
 
+/// What happened to a key that is listened for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stroke {
+    Down,
+    Up,
+    /// It is still down, although it seemed to be let go.
+    Still,
+}
+
+/// A key to listen for, and what it is for: 0 for the clicks, or the number of the profile that it switches to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wanted {
+    pub what: u32,
+    pub code: u16,
+    pub mods: Mods,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hotkey {
     /// Its place on the keyboard, as the kernel counts.
@@ -173,15 +190,26 @@ impl Hotkey {
         json!({"code": self.code, "key": self.key, "mods": self.mods.names().collect::<Vec<_>>(), "sign": self.sign}).to_string()
     }
 
+    pub fn read(text: &str) -> Option<Hotkey> {
+        let d: Value = serde_json::from_str(text).ok()?;
+        let (code, key) = (u16::try_from(d["code"].as_u64()?).ok()?, d["key"].as_str()?);
+        let mods = Mods::from_names(d["mods"].as_array()?.iter().filter_map(|m| m.as_str()));
+        let fine = (1..=LAST_KEY).contains(&code) && !key.is_empty();
+        fine.then(|| Hotkey { code, key: key.chars().take(40).collect(), mods, sign: d["sign"].as_str().unwrap_or("").into() })
+    }
+
+    /// The same, or the usual one.
     pub fn load(text: &str) -> Hotkey {
-        let read = || -> Option<Hotkey> {
-            let d: Value = serde_json::from_str(text).ok()?;
-            let (code, key) = (u16::try_from(d["code"].as_u64()?).ok()?, d["key"].as_str()?);
-            let mods = Mods::from_names(d["mods"].as_array()?.iter().filter_map(|m| m.as_str()));
-            let fine = (1..=LAST_KEY).contains(&code) && !key.is_empty();
-            fine.then(|| Hotkey { code, key: key.chars().take(40).collect(), mods, sign: d["sign"].as_str().unwrap_or("").into() })
-        };
-        read().unwrap_or_default()
+        Hotkey::read(text).unwrap_or_default()
+    }
+
+    pub fn wanted(&self, what: u32) -> Wanted {
+        Wanted { what, code: self.code, mods: self.mods }
+    }
+
+    /// Whether it is the same key with the same modifiers, whatever is on it.
+    pub fn same(&self, other: &Hotkey) -> bool {
+        self.code == other.code && self.mods == other.mods
     }
 
     /// What the user has to know about this one, or nothing.
@@ -206,6 +234,13 @@ impl Press {
         Press { code, name: button_name(code) }
     }
 
+    /// Nothing, where there is no such key or button.
+    pub fn of(code: Option<u64>, name: Option<&str>) -> Option<Press> {
+        let (code, name) = (u16::try_from(code?).ok()?, name?);
+        let fine = !name.is_empty() && ((1..=LAST_KEY).contains(&code) || (LEFT..=LAST_BUTTON).contains(&code));
+        fine.then(|| Press { code, name: name.chars().take(40).collect() })
+    }
+
     pub fn is_key(&self) -> bool {
         is_key(self.code)
     }
@@ -216,9 +251,7 @@ impl Press {
 
     pub fn load(text: &str) -> Option<Press> {
         let d: Value = serde_json::from_str(text).ok()?;
-        let (code, name) = (u16::try_from(d["code"].as_u64()?).ok()?, d["name"].as_str()?);
-        let fine = !name.is_empty() && ((1..=LAST_KEY).contains(&code) || (LEFT..=LAST_BUTTON).contains(&code));
-        fine.then(|| Press { code, name: name.chars().take(40).collect() })
+        Press::of(d["code"].as_u64(), d["name"].as_str())
     }
 }
 

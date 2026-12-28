@@ -135,6 +135,10 @@ impl Backlog {
     }
 }
 
+/// For tests that measure clicks as fast as possible: the program that is frozen in the test below would hold them back.
+#[cfg(test)]
+pub static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,6 +147,7 @@ mod tests {
 
     #[test]
     fn a_program_that_is_frozen_holds_the_clicks_back_for_a_moment_only() {
+        let _alone = crate::base::hold(&ALONE);
         let folder = std::env::temp_dir().join(format!("tux-clicker-backlog-{}/.X11-unix", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let door = UnixListener::bind(folder.join("X9")).unwrap();

@@ -289,7 +289,7 @@ mod tests {
             for (english, forms) in &one.texts {
                 for form in forms {
                     assert_eq!(names(form), names(english), "{}: {english}", one.code);
-                    assert!(form.chars().chain(form.to_uppercase().chars()).all(|c| c == '\n' || font_has(c)), "{}: the font lacks a letter of {form}", one.code);
+                    assert!(form.chars().all(|c| c == '\n' || font_has(c)), "{}: the font lacks a letter of {form}", one.code);
                     assert_eq!((form.starts_with(' '), form.ends_with(' ')), (english.starts_with(' '), english.ends_with(' ')), "{}: {english}", one.code);
                 }
             }

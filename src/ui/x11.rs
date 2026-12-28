@@ -5,7 +5,6 @@ use std::os::fd::{AsFd, BorrowedFd};
 use kbvm::Keysym;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::Event as X;
-use x11rb::protocol::render::{self, ConnectionExt as _};
 use x11rb::protocol::xkb::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ButtonPressEvent, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, Gcontext, Gravity, ImageFormat, KeyPressEvent, PropMode,
@@ -16,7 +15,7 @@ use x11rb::wrapper::ConnectionExt as _;
 
 use super::canvas::{Canvas, Picture, Rect};
 use super::pointer::Shape;
-use super::window::{Cursor, Edges, Event, Key, Window, first_size, is_tiling, least_size};
+use super::window::{Edges, Event, Key, Window, first_size, least_size};
 use crate::base::{Res, failed};
 use crate::codes::{ALT, CTRL, Mods, SHIFT, SUPER, X_OFFSET, from_x_button};
 use crate::portal::APP;
@@ -25,7 +24,7 @@ x11rb::atom_manager! {
     Atoms: AtomsCookie {
         CLIPBOARD, TARGETS, UTF8_STRING, TUX_CLICKER_PASTE,
         WM_PROTOCOLS, WM_DELETE_WINDOW, WM_STATE, WM_CHANGE_STATE, WM_CLIENT_MACHINE,
-        _MOTIF_WM_HINTS, _GTK_SHOW_WINDOW_MENU,
+        _GTK_SHOW_WINDOW_MENU,
         _NET_ACTIVE_WINDOW, _NET_STARTUP_ID, _NET_STARTUP_INFO, _NET_STARTUP_INFO_BEGIN,
         _NET_WM_ICON, _NET_WM_MOVERESIZE, _NET_WM_NAME, _NET_WM_PID, _NET_WM_PING, _NET_WM_STATE,
         _NET_WM_STATE_FULLSCREEN, _NET_WM_STATE_MAXIMIZED_HORZ, _NET_WM_STATE_MAXIMIZED_VERT,
@@ -41,7 +40,6 @@ pub struct X11 {
     size: (i32, i32),
     scale: f64,
     filled: bool,
-    own_frame: bool,
     depth: u8,
     /// Where red, green and blue are in a pixel. None: as everywhere.
     masks: Option<[u32; 3]>,
@@ -49,7 +47,6 @@ pub struct X11 {
     signs_each: usize,
     first_key: u8,
     down: [u8; 32],
-    argb: Option<render::Pictformat>,
     cursors: Option<x11rb::cursor::Handle>,
     copied: String,
     /// The last press of a mouse button: its number, and where.
@@ -58,7 +55,7 @@ pub struct X11 {
 }
 
 impl X11 {
-    pub fn open(title: &str, text_size: i32, own_frame: bool, icon: &[Picture]) -> Res<X11> {
+    pub fn open(title: &str, text_size: i32, icon: &[Picture]) -> Res<X11> {
         let (x, root) = crate::x11::connect()?;
         let screen = x.setup().roots.iter().find(|s| s.root == root).cloned();
         let Some(screen) = screen else { return failed("The X server has no screen.") };
@@ -115,7 +112,6 @@ impl X11 {
         }
         let visual = screen.allowed_depths.iter().flat_map(|d| &d.visuals).find(|v| v.visual_id == screen.root_visual);
         let masks = visual.filter(|v| v.class == VisualClass::TRUE_COLOR).map(|v| [v.red_mask, v.green_mask, v.blue_mask]).filter(|m| *m != [0xff0000, 0xff00, 0xff]);
-        let argb = x.render_query_pict_formats().ok().and_then(|c| c.reply().ok()).and_then(|r| r.formats.iter().find(|f| f.depth == 32 && f.direct.alpha_mask == 0xff && f.direct.red_shift == 16).map(|f| f.id));
         let number = x.setup().roots.iter().position(|s| s.root == root).unwrap_or(0);
         let cursors = settings.and_then(|s| x11rb::cursor::Handle::new(&x, number, &s).ok()?.reply().ok());
         let mut new = X11 {
@@ -126,14 +122,12 @@ impl X11 {
             size,
             scale,
             filled: false,
-            own_frame,
             depth: screen.root_depth,
             masks,
             signs: vec![],
             signs_each: 1,
             first_key: x.setup().min_keycode,
             down: [0; 32],
-            argb,
             cursors,
             copied: String::new(),
             press: (0, 0, 0),
@@ -141,7 +135,6 @@ impl X11 {
             x,
         };
         new.read_signs()?;
-        new.frame(own_frame);
         new.started()?;
         new.x.map_window(window)?;
         new.x.flush()?;
@@ -295,23 +288,6 @@ impl X11 {
         self.ask(self.atoms._NET_WM_MOVERESIZE, [self.press.1 as u32, self.press.2 as u32, how, 1, 1]);
     }
 
-    fn make_cursor(&self, picture: &Picture, x: i32, y: i32) -> Res<Option<u32>> {
-        let Some(format) = self.argb else { return Ok(None) };
-        let c = &self.x;
-        let (pixmap, gc, drawing, cursor) = (c.generate_id()?, c.generate_id()?, c.generate_id()?, c.generate_id()?);
-        let (w, h) = (picture.w as u16, picture.h as u16);
-        c.create_pixmap(32, pixmap, self.root, w, h)?;
-        c.create_gc(gc, pixmap, &CreateGCAux::new())?;
-        let data: Vec<u8> = picture.pixels.iter().flat_map(|p| self.bytes(*p)).collect();
-        c.put_image(ImageFormat::Z_PIXMAP, pixmap, gc, w, h, 0, 0, 0, 32, &data)?;
-        c.render_create_picture(drawing, pixmap, format, &render::CreatePictureAux::new())?;
-        c.render_create_cursor(cursor, drawing, x as u16, y as u16)?;
-        c.render_free_picture(drawing)?;
-        c.free_gc(gc)?;
-        c.free_pixmap(pixmap)?;
-        Ok(Some(cursor))
-    }
-
     fn bytes(&self, pixel: u32) -> [u8; 4] {
         if self.x.setup().image_byte_order == x11rb::protocol::xproto::ImageOrder::LSB_FIRST { pixel.to_le_bytes() } else { pixel.to_be_bytes() }
     }
@@ -375,7 +351,7 @@ impl Window for X11 {
     }
 
     fn wants_frame(&self) -> bool {
-        self.own_frame && !is_tiling()
+        false // every window manager draws it
     }
 
     fn ready(&self) -> bool {
@@ -400,22 +376,8 @@ impl Window for X11 {
         Ok(())
     }
 
-    fn cursor(&mut self, cursor: Cursor) {
-        let usual = |shape: Shape| {
-            let names: &[&str] = match shape {
-                Shape::Arrow => &["left_ptr"],
-                Shape::Text => &["xterm", "text"],
-                Shape::Columns => &["ew-resize", "sb_h_double_arrow"],
-                Shape::Rows => &["ns-resize", "sb_v_double_arrow"],
-                Shape::Falling => &["nwse-resize", "bottom_right_corner"],
-                Shape::Rising => &["nesw-resize", "bottom_left_corner"],
-            };
-            names.iter().filter_map(|name| self.cursors.as_ref()?.load_cursor(&self.x, name).ok()).find(|c| *c != x11rb::NONE)
-        };
-        let made = match cursor {
-            Cursor::Drawn(picture, x, y) => self.make_cursor(&picture, x, y).ok().flatten(),
-            Cursor::Usual(shape) => usual(shape),
-        };
+    fn cursor(&mut self, shape: Shape) {
+        let made = shape.names().iter().filter_map(|name| self.cursors.as_ref()?.load_cursor(&self.x, name).ok()).find(|c| *c != x11rb::NONE);
         let _ = self.x.change_window_attributes(self.window, &ChangeWindowAttributesAux::new().cursor(made.unwrap_or(x11rb::NONE)));
         if let Some(made) = made {
             let _ = self.x.free_cursor(made); // it lives on for as long as the window has it
@@ -475,13 +437,6 @@ impl Window for X11 {
 
     fn name(&mut self) -> String {
         format!("x11:{:x}", self.window)
-    }
-
-    fn frame(&mut self, own: bool) {
-        self.own_frame = own;
-        let hints = [2u32, 0, u32::from(!(own && !is_tiling())), 0, 0]; // only the part about the frame counts
-        let _ = self.x.change_property32(PropMode::REPLACE, self.window, self.atoms._MOTIF_WM_HINTS, self.atoms._MOTIF_WM_HINTS, &hints);
-        let _ = self.x.flush();
     }
 }
 

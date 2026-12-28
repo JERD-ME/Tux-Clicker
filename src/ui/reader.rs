@@ -17,6 +17,7 @@ pub enum Wish {
     Use(u64),
     Focus(u64),
     Set(u64, f64),
+    Write(u64, String),
 }
 
 const ROOT: NodeId = NodeId(0);
@@ -47,10 +48,7 @@ impl ActionHandler for Ear {
             (Action::Click, _) => Wish::Use(n),
             (Action::Focus, _) => Wish::Focus(n),
             (Action::SetValue, Some(ActionData::NumericValue(value))) => Wish::Set(n, value),
-            (Action::SetValue, Some(ActionData::Value(text))) => match text.trim().parse() {
-                Ok(value) => Wish::Set(n, value),
-                Err(_) => return,
-            },
+            (Action::SetValue, Some(ActionData::Value(text))) => Wish::Write(n, text.into()),
             _ => return,
         };
         self.0.send(Msg::Reader(wish));
@@ -72,7 +70,7 @@ impl Reader {
     }
 
     /// Costs next to nothing while no screen reader is there.
-    pub fn update(&mut self, scene: &Scene, focus: Option<Id>, active: bool, value: impl Fn(Id) -> Option<(u32, u32, u32)>) {
+    pub fn update(&mut self, scene: &Scene, focus: Option<Id>, active: bool, value: impl Fn(Id) -> Option<Value>) {
         self.adapter.update_if_active(|| tree(scene, focus, value));
         if active != self.active {
             self.active = active;
@@ -85,8 +83,14 @@ fn area(at: Rect) -> Area {
     Area { x0: at.x as f64, y0: at.y as f64, x1: at.right() as f64, y1: at.bottom() as f64 }
 }
 
-/// value: that of a field to type a number, the least and the most.
-fn tree(scene: &Scene, focus: Option<Id>, value: impl Fn(Id) -> Option<(u32, u32, u32)>) -> TreeUpdate {
+/// What is typed in a field.
+pub enum Value {
+    /// The number, the least and the most.
+    Number(u32, u32, u32),
+    Name(String),
+}
+
+fn tree(scene: &Scene, focus: Option<Id>, value: impl Fn(Id) -> Option<Value>) -> TreeUpdate {
     let mut parts: Vec<(Rect, NodeId, Node)> = vec![];
     for (n, (at, words)) in scene.words.iter().enumerate() {
         if parts.iter().any(|p| p.2.label() == Some(words)) {
@@ -99,9 +103,11 @@ fn tree(scene: &Scene, focus: Option<Id>, value: impl Fn(Id) -> Option<(u32, u32
         parts.push((*at, NodeId(number(("words", n))), node));
     }
     for spot in scene.spots.iter().filter(|s| s.role != Role::Mouse) {
+        let typed = value(spot.id);
         let mut node = Node::new(match spot.role {
             Role::Check(_) => Part::CheckBox,
             Role::Radio(_) => Part::RadioButton,
+            Role::Field if matches!(typed, Some(Value::Name(_))) => Part::TextInput,
             Role::Field => Part::SpinButton,
             Role::Tab(_) => Part::Tab,
             Role::Pad => Part::Pane,
@@ -114,13 +120,19 @@ fn tree(scene: &Scene, focus: Option<Id>, value: impl Fn(Id) -> Option<(u32, u32
             Role::Tab(on) => node.set_selected(on),
             _ => {}
         }
-        if let Some((now, least, most)) = value(spot.id) {
-            node.set_numeric_value(now as f64);
-            node.set_min_numeric_value(least as f64);
-            node.set_max_numeric_value(most as f64);
-            node.add_action(Action::SetValue);
-        } else if spot.enabled {
-            node.add_action(Action::Click);
+        match typed {
+            Some(Value::Number(now, least, most)) => {
+                node.set_numeric_value(now as f64);
+                node.set_min_numeric_value(least as f64);
+                node.set_max_numeric_value(most as f64);
+                node.add_action(Action::SetValue);
+            }
+            Some(Value::Name(text)) => {
+                node.set_value(text);
+                node.add_action(Action::SetValue);
+            }
+            None if spot.enabled => node.add_action(Action::Click),
+            None => {}
         }
         if spot.enabled {
             node.add_action(Action::Focus);

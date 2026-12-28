@@ -1,5 +1,5 @@
-//! The key that starts and stops, read straight from the keyboards, for Wayland desktops that have no other way, and for games that keep all keys for
-//! themselves. The system lets only the administrator read them, see access.rs. Only the chosen key and the modifiers are looked at. Nothing is kept.
+//! The hotkeys, read straight from the keyboards, for Wayland desktops that have no other way, and for games that keep all keys for themselves. The
+//! system lets only the administrator read them, see access.rs. Only the chosen keys and the modifiers are looked at. Nothing is kept.
 
 use std::fs::{File, OpenOptions};
 use std::io::Read;
@@ -13,6 +13,7 @@ use rustix::fs::{Access, access, inotify};
 
 use crate::base::{Bell, Res, failed, hold, wait_for};
 use crate::codes::Mods;
+use crate::hotkey::{Stroke, Wanted};
 
 const LIST: &str = "/proc/bus/input/devices";
 const USUAL: [usize; 4] = [30, 44, 28, 57]; // A, Z, Enter, Space: what has all of these is a keyboard to type on
@@ -59,9 +60,9 @@ fn all((there, open): (usize, usize)) -> bool {
     there > 0 && open == there
 }
 
-/// Listens for one key until it is dropped.
+/// Listens for some keys until it is dropped.
 pub struct KeyboardKey {
-    key: Arc<Mutex<(u16, Mods)>>,
+    keys: Arc<Mutex<Vec<Wanted>>>,
     /// How many keyboards there are, and how many of them it hears.
     heard: Arc<Mutex<(usize, usize)>>,
     bell: Arc<Bell>,
@@ -94,21 +95,22 @@ fn watch() -> Res<OwnedFd> {
 }
 
 impl KeyboardKey {
-    pub fn new(code: u16, mods: Mods, pressed: impl Fn() + Send + 'static, lost: impl Fn() + Send + 'static, changed: impl Fn() + Send + 'static) -> Res<KeyboardKey> {
+    /// heard: what the key is for, and what happened to it.
+    pub fn new(keys: Vec<Wanted>, heard: impl Fn(u32, Stroke) + Send + 'static, lost: impl Fn() + Send + 'static, changed: impl Fn() + Send + 'static) -> Res<KeyboardKey> {
         let mut open = vec![];
         let count = open_more(&mut open);
         if open.is_empty() {
             return failed("No keyboard could be read.");
         }
-        let (key, heard, bell) = (Arc::new(Mutex::new((code, mods))), Arc::new(Mutex::new(count)), Arc::new(Bell::new()?));
-        let (now, numbers, end) = (key.clone(), heard.clone(), bell.clone());
-        let thread = std::thread::Builder::new().name("hotkey".into()).spawn(move || Self::listen(open, &now, &numbers, &end, pressed, lost, changed))?;
-        Ok(KeyboardKey { key, heard, bell, thread: Some(thread) })
+        let (keys, count, bell) = (Arc::new(Mutex::new(keys)), Arc::new(Mutex::new(count)), Arc::new(Bell::new()?));
+        let (now, numbers, end) = (keys.clone(), count.clone(), bell.clone());
+        let thread = std::thread::Builder::new().name("hotkey".into()).spawn(move || Self::listen(open, &now, &numbers, &end, heard, lost, changed))?;
+        Ok(KeyboardKey { keys, heard: count, bell, thread: Some(thread) })
     }
 
-    /// Another key from now on. The files stay open, or the password would be needed again.
-    pub fn change(&self, code: u16, mods: Mods) {
-        *hold(&self.key) = (code, mods);
+    /// Other keys from now on. The files stay open, or the password would be needed again.
+    pub fn change(&self, keys: Vec<Wanted>) {
+        *hold(&self.keys) = keys;
     }
 
     /// How many keyboards there are, and how many of them it hears.
@@ -116,8 +118,14 @@ impl KeyboardKey {
         *hold(&self.heard)
     }
 
-    fn listen(mut open: Vec<Keyboard>, key: &Mutex<(u16, Mods)>, heard: &Mutex<(usize, usize)>, end: &Bell, pressed: impl Fn(), lost: impl Fn(), changed: impl Fn()) {
+    fn listen(mut open: Vec<Keyboard>, keys: &Mutex<Vec<Wanted>>, count_heard: &Mutex<(usize, usize)>, end: &Bell, heard: impl Fn(u32, Stroke), lost: impl Fn(), changed: impl Fn()) {
         let mut held: Vec<u16> = vec![];
+        let mut down: Vec<(u32, u16)> = vec![]; // those of our keys that are pressed
+        // when it isn't known any more what is down, nothing is: clicks that go on only while a key is held have to end then
+        let forget = |held: &mut Vec<u16>, down: &mut Vec<(u32, u16)>| {
+            held.clear();
+            down.drain(..).for_each(|(what, _)| heard(what, Stroke::Up));
+        };
         let watch = watch().ok(); // without it, a keyboard that is plugged in later isn't heard
         let mut look: Option<Instant> = None; // when to look for new keyboards
         let mut gone = 0; // how many went away, and didn't come back so far
@@ -141,7 +149,7 @@ impl KeyboardKey {
                     Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => continue,
                     _ => {
                         keyboard.path.clear(); // unplugged
-                        held.clear();
+                        forget(&mut held, &mut down);
                         continue;
                     }
                 };
@@ -150,14 +158,19 @@ impl KeyboardKey {
                     let code = u16::from_ne_bytes([event[18], event[19]]);
                     let value = i32::from_ne_bytes([event[20], event[21], event[22], event[23]]);
                     if kind == 0 && code == DROPPED {
-                        held.clear(); // or a Ctrl that was let go meanwhile would seem to be down for ever
+                        forget(&mut held, &mut down); // or a Ctrl that was let go meanwhile would seem to be down for ever
                     }
                     if kind != 1 || value == 2 {
                         continue;
                     }
                     let mods = held.iter().filter_map(|k| Mods::of_key(*k)).fold(Mods(0), |all, one| all.with(one, true));
-                    if value == 1 && *hold(key) == (code, mods) {
-                        pressed();
+                    if value == 0 {
+                        down.extract_if(.., |(_, one)| *one == code).for_each(|(what, _)| heard(what, Stroke::Up));
+                    }
+                    let ours = if value == 1 { hold(keys).iter().find(|key| (key.code, key.mods) == (code, mods)).map(|key| key.what) } else { None };
+                    if let Some(what) = ours {
+                        down.push((what, code));
+                        heard(what, Stroke::Down);
                     }
                     if Mods::of_key(code).is_some() {
                         held.retain(|k| *k != code);
@@ -181,10 +194,10 @@ impl KeyboardKey {
                     return lost();
                 }
                 // Programs such as Steam make keyboards of their own. When one of those comes that can't be read, nothing is missing
-                let old = *hold(heard);
+                let old = *hold(count_heard);
                 let new = if now == 0 { (there.max(1), 0) } else if old.0 > old.1 || gone > 0 { (there, now) } else { (now, now) };
                 if new != old {
-                    *hold(heard) = new;
+                    *hold(count_heard) = new;
                     changed();
                 }
             }

@@ -122,7 +122,7 @@ impl Stage {
 
     /// The settings of the look, for the next start.
     pub fn look(&self, values: Values) -> Res<()> {
-        self.write("look.conf", &[("startup-screen", "no"), ("welcomed", "yes"), ("updates-daily", "no")], values)
+        self.write("look.conf", &[("welcomed", "yes"), ("updates-daily", "no")], values)
     }
 
     /// The same for the clicks.
@@ -169,7 +169,7 @@ impl Stage {
         fs::read_to_string(self.home.join(name)).unwrap_or_default().lines().map(String::from).collect()
     }
 
-    /// Which sounds were played, such as "start".
+    /// Which sounds were played, such as "on".
     pub fn tones(&self) -> Vec<String> {
         self.notes(PLAYER).iter().map(|file| file.trim_end_matches(".wav").rsplit('-').next().unwrap_or_default().to_string()).collect()
     }

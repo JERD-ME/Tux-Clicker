@@ -2,35 +2,46 @@
 
 use std::sync::atomic::Ordering::Relaxed;
 
-use super::Id;
+use super::{Ends, Id};
 use super::app::{App, NUMBERS};
 use super::canvas::{Rect, Style, rect};
 use super::dialogs::{Dialog, TOUR, Wish, licenses};
-use super::scene::{Builder, Kind, Look, Mark, Node, Role, Scene, Shape, banner, button, check, column, field, gap, hint, indented, part, radio, row, tag, text, title, word, wrapped};
-use super::slots::OTHER;
-use super::theme::{EFFECTS, Ink, PALETTES, SIZES};
-use super::window::is_tiling;
+use super::scene::{Builder, CURVE, Kind, Lines, Look, Mark, Node, Role, Scene, Shape, banner, button, check, column, field, gap, hint, indented, part, radio, row, tag, text, title, word, wrapped};
+use super::profiles::{self, LONGEST_NAME};
+use super::slots::{LONGEST, LONGEST_WAIT, OTHER, Target};
+use super::theme::{Ink, SIZES};
 use crate::carry::before;
+use crate::clicks::How;
 use crate::codes::{LEFT, MIDDLE, RIGHT};
-use crate::hotkey::{Press, shown};
-use crate::menu_entry::Entry;
+use crate::control::Hitch;
+use crate::hotkey::{Hotkey, Press, shown};
+use crate::menu_entry::{Entry, quoted};
 use crate::system::{CLICK_WAYS, KEY_WAYS, Way};
 use crate::words::{self, Words, decimal, thousands, tr};
 use crate::{BUILD, VERSION, is_early, logs, updates};
 
-pub const EDGE: i32 = 5; // pixels around the window
+pub const EDGE: i32 = 5; // so many pixels at the edges of the window can be pulled
 pub const CORNER: i32 = 14;
+pub const ROUND: i32 = 11; // the corners of the window and of its large parts
+const AROUND: i32 = 12; // room around the large parts
 const MENU: i32 = 176;
 const BAR: i32 = 14; // of the scroll bar
-const SECTION: i32 = 6; // more room above the title of a section than between two lines
+const SECTION: i32 = 10; // more room above the title of a section than between two lines
 const PAGES: [&str; 4] = [later!("Clicker"), later!("Test pad"), later!("System"), later!("Settings")];
 
-const LEAST: &[&str] = &["       ", "       ", "       ", "       ", "       ", "#######", "#######"];
-const MOST: &[&str] = &["#######", "#######", "#     #", "#     #", "#     #", "#     #", "#######"];
-const BACK: &[&str] = &["  #####", "  #   #", "##### #", "##### #", "#   ###", "#   #  ", "#####  "];
-const CLOSE: &[&str] = &["##   ##", "### ###", " ##### ", "  ###  ", " ##### ", "### ###", "##   ##"];
+const LEAST: Lines = &[&[(0.1, 0.5), (0.9, 0.5)]];
+const MOST: Lines = &[&[(0.12, 0.12), (0.88, 0.12), (0.88, 0.88), (0.12, 0.88), (0.12, 0.12)]];
+const BACK: Lines = &[&[(0.1, 0.32), (0.68, 0.32), (0.68, 0.9), (0.1, 0.9), (0.1, 0.32)], &[(0.32, 0.32), (0.32, 0.1), (0.9, 0.1), (0.9, 0.68), (0.68, 0.68)]];
+const CLOSE: Lines = &[&[(0.12, 0.12), (0.88, 0.88)], &[(0.88, 0.12), (0.12, 0.88)]];
+/// A pointer, a target, a screen and three sliders: one for each page.
+const SIGNS: [Lines; 4] = [
+    &[&[(0.2, 0.08), (0.2, 0.8), (0.38, 0.63), (0.52, 0.92), (0.66, 0.85), (0.53, 0.58), (0.78, 0.55), (0.2, 0.08)]],
+    &[&[(0.08, 0.3), (0.08, 0.08), (0.3, 0.08)], &[(0.7, 0.08), (0.92, 0.08), (0.92, 0.3)], &[(0.92, 0.7), (0.92, 0.92), (0.7, 0.92)], &[(0.3, 0.92), (0.08, 0.92), (0.08, 0.7)], &[(0.5, 0.32), (0.5, 0.68)], &[(0.32, 0.5), (0.68, 0.5)]],
+    &[&[(0.06, 0.14), (0.94, 0.14), (0.94, 0.7), (0.06, 0.7), (0.06, 0.14)], &[(0.5, 0.7), (0.5, 0.9)], &[(0.28, 0.9), (0.72, 0.9)]],
+    &[&[(0.06, 0.2), (0.94, 0.2)], &[(0.68, 0.08), (0.68, 0.32)], &[(0.06, 0.5), (0.94, 0.5)], &[(0.3, 0.38), (0.3, 0.62)], &[(0.06, 0.8), (0.94, 0.8)], &[(0.56, 0.68), (0.56, 0.92)]],
+];
 
-type Sign = (Id, &'static [&'static str], &'static str);
+type Sign = (Id, Lines, &'static str);
 
 /// Where the parts are that aren't in the scene.
 #[derive(Default)]
@@ -94,71 +105,54 @@ impl App {
         let mut b = Builder { theme: t, hands: &self.hands, fields: &self.fields, scene: Scene::default(), clip: whole };
         let mut inner = whole;
         if layout.framed {
-            let edge = if self.window.filled() { 0 } else { t.u(EDGE) };
-            layout.title = rect(edge, edge, w - 2 * edge, t.font(false) + t.u(8));
+            let edge = if self.window.filled() { 0 } else { t.line(1) };
+            layout.title = rect(edge, edge, w - 2 * edge, t.font(false) + t.u(16));
             let full: Sign = if self.window.filled() { (Id::Maximize, BACK, tr!("Restore")) } else { (Id::Maximize, MOST, tr!("Maximize")) };
-            self.title_bar(&mut b, layout.title, if t.retro { "" } else { "Tux Clicker" }, &[(Id::Close, CLOSE, tr!("Close")), full, (Id::Minimize, LEAST, tr!("Minimize"))]);
+            b.draw(layout.title, Look::Fill(Ink::Raised));
+            b.draw(rect(edge, layout.title.bottom() - t.line(1), w - 2 * edge, t.line(1)), Look::Fill(Ink::Line));
+            let wide = b.width("Tux Clicker");
+            b.text("Tux Clicker", (w - wide) / 2, layout.title.y + t.u(8), if self.hands.active { Ink::Fg } else { Ink::Dim }, Style::Title);
+            self.signs(&mut b, layout.title, &[(Id::Close, CLOSE, tr!("Close")), full, (Id::Minimize, LEAST, tr!("Minimize"))]);
             if edge > 0 {
-                b.draw(whole, Look::Border(if self.hands.active { Ink::Side } else { Ink::Line }, t.line(if t.retro { 2 } else { 1 })));
+                b.draw(whole, Look::Box { fill: None, line: if self.hands.active { Ink::Edge } else { Ink::Line }, thick: edge, round: t.u(ROUND) });
             }
             inner = rect(edge, layout.title.bottom(), w - 2 * edge, h - edge - layout.title.bottom());
         }
-        if let Some(start) = &self.start {
-            self.start_screen(&mut b, inner, start);
-            return (b.scene, layout);
-        }
-        let (x, right, bottom) = (inner.x + t.u(12), inner.right() - t.u(12), inner.bottom() - t.u(8));
-        let mut y = inner.y + t.u(8);
+        let (x, right, bottom) = (inner.x + t.u(AROUND), inner.right() - t.u(AROUND), inner.bottom() - t.u(AROUND));
+        let mut y = inner.y + t.u(AROUND);
         for node in [Some(self.header(h)), self.notice()].into_iter().flatten() {
-            let is_header = y == inner.y + t.u(8);
-            let side = if is_header { t.u(2) } else { 0 };
-            y += b.place(&node, rect(x + side, y, right - x - 2 * side, bottom - y));
-            if is_header {
-                b.draw(rect(x, y + t.u(4), right - x, t.line(2)), Look::Fill(Ink::Line));
-                y += t.u(4) + t.line(2);
-            }
-            y += t.u(6);
+            y += b.place(&node, rect(x, y, right - x, bottom - y)) + t.u(AROUND);
         }
         self.menu(&mut b, rect(x, y, t.px(MENU), bottom - y));
-        let left = x + t.px(MENU) + t.u(10);
-        let high = self.bottom_row(&mut b, rect(left + t.u(8), y, right - left - t.u(8), bottom - y));
-        self.page(&mut b, &mut layout, rect(left, y, right - left, bottom - high - t.u(10) - y));
+        let left = x + t.px(MENU) + t.u(AROUND);
+        let high = self.bottom_row(&mut b, rect(left, y, right - left, bottom - y));
+        self.page(&mut b, &mut layout, rect(left, y, right - left, bottom - high - t.u(AROUND) - y));
         b.clip = whole;
         if let Some(dialog) = &self.dialog {
             b.scene.spots.retain(|s| matches!(s.id, Id::Minimize | Id::Maximize | Id::Close));
             b.scene.words.clear();
+            b.draw(inner, Look::Shade);
             self.dialog_box(&mut b, &mut layout, inner, dialog);
         }
         (b.scene, layout)
     }
 
-    /// signs: from the right to the left.
-    fn title_bar(&self, b: &mut Builder, at: Rect, title: &str, signs: &[Sign]) {
-        let (t, active) = (&self.theme, self.hands.active);
-        b.draw(at, Look::Fill(Ink::Raised));
-        b.draw(rect(at.x, at.bottom() - t.line(1), at.w, t.line(1)), Look::Fill(Ink::Line));
-        let (wide, high) = (at.h + t.u(6), at.h - t.u(6));
-        let mut x = at.right() - t.u(3);
-        for (id, art, name) in signs {
-            x -= wide;
-            let own = rect(x, at.y + t.u(3), wide, high);
-            let hot = self.hands.hover == Some(*id) && self.hands.held.is_none_or(|held| held == *id);
-            let (fill, ink) = if hot { (Ink::Hot, Ink::OnHot) } else { (if t.retro { Ink::Bg } else { Ink::Raised }, if active { Ink::Fg } else { Ink::Dim }) };
-            b.draw(own, Look::Fill(fill));
-            if t.retro {
-                b.draw(own.inset(t.line(1)), Look::Border(if active { Ink::Fg } else { Ink::Line }, t.line(1)));
+    /// Small signs to click on, from the right to the left. Says where the last one begins.
+    fn signs(&self, b: &mut Builder, bar: Rect, signs: &[Sign]) {
+        let t = &self.theme;
+        let (side, gap) = (bar.h - t.u(10), t.u(5));
+        let mut x = bar.right();
+        for (id, lines, name) in signs {
+            x -= side + gap;
+            let own = rect(x, bar.y + gap, side, side);
+            if self.hands.hover == Some(*id) && self.hands.held.is_none_or(|held| held == *id) {
+                b.outlined(own, Ink::Hot, Ink::Hot, 0, CURVE);
             }
-            b.draw(own, Look::Sign(art, ink));
+            if self.hands.focus == Some(*id) {
+                b.draw(own, Look::Box { fill: None, line: Ink::Strong, thick: t.line(2), round: t.u(CURVE) });
+            }
+            b.draw(own.inset((side - t.u(11)) / 2), Look::Sign(lines, if self.hands.active { Ink::Fg } else { Ink::Dim }));
             b.add_spot(*id, own, name, Role::Button);
-            x -= t.u(3);
-        }
-        let mut start = at.x + t.u(10);
-        if !title.is_empty() {
-            b.text(title, start, at.y + (at.h - t.font(false)) / 2, if active { Ink::Hi } else { Ink::Dim }, Style::Text);
-            start += b.width(title) + t.u(12);
-        }
-        if active && t.retro {
-            b.draw(rect(start, at.y + t.u(7), x - t.u(7) - start, at.h - t.u(14)), Look::Stripes);
         }
     }
 
@@ -167,7 +161,7 @@ impl App {
     fn header(&self, room: i32) -> Node {
         let c = &self.control;
         let about = match &c.system {
-            None => tr!("Looking at this system").to_uppercase(),
+            None => tr!("Looking at this system").into(),
             Some(s) => {
                 let desktop = if s.desktop.is_empty() { String::new() } else { format!(", {}", s.desktop) };
                 let clicks = match c.mouse_way() {
@@ -175,26 +169,29 @@ impl App {
                     None if s.clicks.is_empty() => tr!("no way to click").into(),
                     None => tr!("clicks: not set up").into(),
                 };
-                format!("{}  /  {}{desktop}  /  {clicks}", s.name, s.session()).to_uppercase()
+                format!("{}  ·  {}{desktop}  ·  {clicks}", s.name, s.session())
             }
         };
-        let state = match &c.run {
-            Some(run) if run.at.waiting() > 0.5 => tr!("STARTING IN {n}", n = format!("{:.0}", run.at.waiting())),
-            Some(run) if run.at.paused.load(Relaxed) => tr!("PAUSED").into(),
-            Some(run) => if run.at.plan.turns.has_key() { tr!("PRESSING") } else { tr!("CLICKING") }.into(),
-            None if c.system.is_none() => tr!("LOOKING").into(),
-            None if c.job => tr!("WAITING FOR YOUR ANSWER").into(),
-            None => tr!("READY").into(),
+        let (state, mark): (String, Mark) = match &c.run {
+            Some(run) if run.at.waiting() > 0.5 => (tr!("Starting in {n}", n = format!("{:.0}", run.at.waiting())), Mark::Busy),
+            Some(run) if run.at.paused.load(Relaxed) => (tr!("Paused").into(), Mark::Warn),
+            Some(run) if run.at.rests().is_some() => (tr!("Resting").into(), Mark::Busy),
+            Some(run) if run.at.plan.how == How::Held => (tr!("Holding down").into(), Mark::Busy),
+            Some(run) => (if run.at.plan.turns.has_key() { tr!("Pressing") } else { tr!("Clicking") }.into(), Mark::Busy),
+            None if c.system.is_none() => (tr!("Looking").into(), Mark::Info),
+            None if c.job => (tr!("Waiting for your answer").into(), Mark::Warn),
+            None if c.mouse_way().is_none() => (tr!("Not ready yet").into(), Mark::Info),
+            None => (tr!("Ready").into(), Mark::Ok),
         };
-        let name = banner("TUX CLICKER");
-        let mut state_row = if self.theme.retro { vec![word(format!("> {state}")), part(Kind::Block(self.block))] } else { vec![word(state)] };
+        let mut line = vec![tag(state, mark)];
         if let Some(new) = &self.news.placed {
-            state_row.push(button(Id::News, &tr!("Restart into version {new}", new = new), Shape::Tool).on(!self.control.running()));
+            line.push(button(Id::News, &tr!("Restart into version {new}", new = new), Shape::Tool).on(!c.running()));
         } else if self.news.newer.is_some() && self.news.coming.is_none() {
-            state_row.push(button(Id::News, tr!("New version of Tux Clicker"), Shape::Tool));
+            line.push(button(Id::News, tr!("New version of Tux Clicker"), Shape::Tool));
         }
-        let lines = column(0, vec![name, hint(about), row(6, state_row)]);
-        row(12, vec![part(Kind::Logo { room, pose: self.pose }), lines])
+        // calm as long as nothing runs
+        let pose = if c.running() { 1 + self.down as usize } else { 0 };
+        row(16, vec![part(Kind::Logo { room, pose }), column(3, vec![banner("Tux Clicker"), hint(about), row(8, line)])])
     }
 
     /// Whether the hotkey works in every window, or it isn't known yet.
@@ -212,7 +209,7 @@ impl App {
         } else if c.no_key_yet() {
             tr!("Your desktop has no key for it. Press \"Set up\", or choose one in its keyboard shortcuts, under Tux Clicker.").into()
         } else if s.keys.is_empty() {
-            tr!("No way to listen for a key was found here. The page SYSTEM shows another way.").into()
+            tr!("No way to listen for a key was found here. The page System shows another way.").into()
         } else if c.hotkey.lone() && s.keys.iter().any(|way| matches!(way, Way::Portal | Way::Kde)) {
             tr!("Your desktop can't listen for {key} alone. Reading the keyboard can, with the administrator's password.", key = c.hotkey.shown())
         } else if c.key_way() == Some(Way::Keyboard) {
@@ -239,7 +236,7 @@ impl App {
             return None;
         };
         if broken && c.running() {
-            let how = if c.output.has_key() { tr!("To stop, go to this window and press STOP.") } else { tr!("To stop, move the pointer over this window and press STOP.") };
+            let how = if c.output.has_key() { tr!("To stop, go to this window and press Stop.") } else { tr!("To stop, move the pointer over this window and press Stop.") };
             state = some_words(&[&state, how]);
         }
         let mut inside = vec![part(Kind::Notice(state))];
@@ -250,44 +247,30 @@ impl App {
         Some(row(6, inside))
     }
 
-    /// In capitals on the old screen.
-    fn page_name(&self, name: &str) -> String {
-        if self.theme.retro { name.to_uppercase() } else { name.into() }
-    }
-
     fn menu(&self, b: &mut Builder, at: Rect) {
         let t = &self.theme;
-        let line = t.line(1);
-        let focus = matches!(self.hands.focus, Some(Id::Page(_)));
-        b.draw(at, Look::Border(if focus { Ink::Edge } else { Ink::Line }, line));
+        b.outlined(at, Ink::Raised, Ink::Line, 1, ROUND);
         let before = b.clip;
-        b.clip = at.inset(line).and(before);
-        let mut y = at.y + line;
+        b.clip = at.inset(t.line(1)).and(before);
+        let (gap, high) = (t.u(6), t.font(false) + t.u(14));
         for (n, name) in PAGES.map(tr).into_iter().enumerate() {
-            if n % 2 == 0 {
-                b.text([tr!("CLICK"), tr!("THIS APP")][n / 2], at.x + line + t.u(7), y + t.u(6), Ink::Dim, Style::Text);
-                y += t.font(false) + t.u(8);
-            }
             let id = Id::Page(n as u8);
-            let own = rect(at.x + line, y, at.w - 2 * line, t.font(false) + t.u(4));
-            let chosen = n as u8 == self.page;
-            if chosen {
-                b.draw(own, Look::Fill(Ink::Mark));
-            }
-            let ink = if chosen {
-                Ink::On
+            let own = rect(at.x + gap, at.y + gap + n as i32 * (high + t.u(3)), at.w - 2 * gap, high);
+            let (chosen, focus) = (n as u8 == self.page, self.hands.focus == Some(id));
+            let fill = if chosen {
+                Some(Ink::Mark)
             } else if self.hands.hover == Some(id) {
-                Ink::Hi
+                Some(Ink::Hot)
             } else {
-                Ink::Fg
+                None
             };
-            let words = if t.retro { format!("{} {}", if chosen { ">" } else { " " }, self.page_name(name)) } else { format!("  {name}") };
-            if !t.retro && !chosen && self.hands.hover == Some(id) {
-                b.draw(own, Look::Fill(Ink::Hot));
+            if fill.is_some() || focus {
+                b.draw(own, Look::Box { fill, line: if focus { Ink::Fg } else { fill.unwrap_or(Ink::Raised) }, thick: t.line(if focus { 2 } else { 1 }), round: t.u(CURVE) });
             }
-            b.text(&words, own.x + t.u(7), y + t.u(2), ink, Style::Text);
+            let (ink, side) = (if chosen { Ink::On } else { Ink::Fg }, t.px(16));
+            b.draw(rect(own.x + t.u(11), own.y + (high - side) / 2, side, side), Look::Sign(SIGNS[n], ink));
+            b.text(name, own.x + t.u(11) + side + t.u(10), own.y + t.u(7), ink, Style::Text);
             b.add_spot(id, own, name, Role::Tab(chosen));
-            y += own.h;
         }
         b.clip = before;
     }
@@ -296,19 +279,19 @@ impl App {
     fn bottom_row(&self, b: &mut Builder, room: Rect) -> i32 {
         let (t, c) = (&self.theme, &self.control);
         let running = c.running();
-        let go = button(Id::Go, if running { tr!("STOP") } else { tr!("START") }, Shape::Go).on(running || self.ready() && !c.job);
+        let go = button(Id::Go, if running { tr!("Stop") } else { tr!("Start") }, Shape::Go).on(running || self.missing().is_none() && !c.job);
         let high = b.height(&go, room.w);
         let wide = b.wide(&go, room.w);
         let at = rect(room.x, room.bottom() - high, room.w, high);
         b.place(&go, rect(at.right() - wide, at.y, wide, high));
-        let mut end = at.right() - wide - t.u(6);
-        if let Some(run) = &c.run {
-            let (made, count) = (run.at.made(), run.at.plan.count);
-            let full = if count > 0 { made as f32 / count as f32 } else { self.meter_on as u8 as f32 };
-            let meter = part(Kind::Meter(full.min(1.0)));
+        let mut end = at.right() - wide - t.u(AROUND);
+        let plan = c.run.as_ref().map(|run| (run, run.at.plan.count, run.at.plan.time));
+        if let Some((run, count, time)) = plan.filter(|(_, count, time)| *count > 0 || *time > 0.0) {
+            let done = if count > 0 { run.at.made() as f64 / count as f64 } else { run.at.lasted() / time };
+            let meter = part(Kind::Meter(done.min(1.0) as f32));
             let (wide, tall) = (b.wide(&meter, room.w), b.height(&meter, room.w));
             b.place(&meter, rect(end - wide, at.y + (high - tall) / 2, wide, tall));
-            end -= wide + t.u(6);
+            end -= wide + t.u(AROUND);
         }
         let status = self.status();
         let before = b.clip;
@@ -329,7 +312,8 @@ impl App {
                 String::new()
             };
         };
-        let (turns, wait) = (run.at.plan.turns, format!("{:.0}", run.at.waiting()));
+        let (turns, wait) = (&run.at.plan.turns, format!("{:.0}", run.at.waiting()));
+        let held = run.at.plan.how == How::Held;
         let key = turns.has_key();
         let made = if key { trn!("{n} press", "{n} presses", run.at.made()) } else { trn!("{n} click", "{n} clicks", run.at.made()) };
         if run.at.waiting() > 0.5 {
@@ -342,7 +326,13 @@ impl App {
             }
         } else if run.at.paused.load(Relaxed) {
             let front = key && (self.hands.active || !turns.has_button());
-            if front { tr!("{made}. Paused while this window is in front.", made = made) } else { tr!("{made}. Paused while the pointer is over this window.", made = made) }
+            if held {
+                if front { tr!("Let go while this window is in front.") } else { tr!("Let go while the pointer is over this window.") }.into()
+            } else if front { tr!("{made}. Paused while this window is in front.", made = made) } else { tr!("{made}. Paused while the pointer is over this window.", made = made) }
+        } else if held {
+            tr!("Held down for {n} s", n = thousands(run.at.lasted() as u64))
+        } else if let Some(rest) = run.at.rests() {
+            tr!("{made}. Goes on in {n} s.", made = made, n = decimal(format!("{rest:.1}")))
         } else if run.at.held.load(Relaxed) && self.speed == 0.0 {
             tr!("{made}. Waiting for a program that can't keep up.", made = made)
         } else {
@@ -355,9 +345,10 @@ impl App {
     fn page(&self, b: &mut Builder, layout: &mut Layout, at: Rect) {
         let t = &self.theme;
         let line = t.line(1);
-        b.draw(at, Look::Border(Ink::Line, line));
-        let view = at.inset(line);
-        let margin = t.u(9);
+        b.outlined(at, Ink::Bg, Ink::Line, 1, ROUND);
+        // the corners are round, so nothing shows in the first lines
+        let view = rect(at.x + line, at.y + t.u(4), at.w - 2 * line, at.h - 2 * t.u(4));
+        let margin = t.u(12);
         let build = |more: i32| match self.page {
             0 => self.clicker(),
             1 => self.test(more),
@@ -393,54 +384,27 @@ impl App {
         let size = (view.h as i64 * view.h as i64 / high as i64).max(t.u(28) as i64) as i32;
         let handle = rect(track.x, track.y + ((track.h - size) as i64 * scroll as i64 / (high - view.h) as i64) as i32, track.w, size);
         let hot = self.hands.held == Some(id) || self.hands.held.is_none() && self.hands.hover == Some(id);
-        b.draw(handle.inset(t.u(2)), Look::Fill(if hot { Ink::Edge } else { Ink::Line }));
+        let ink = if hot { Ink::Edge } else { Ink::Off };
+        b.draw(handle.inset(t.u(4)), Look::Box { fill: Some(ink), line: ink, thick: 0, round: handle.w });
         b.add_spot(id, track, "", Role::Mouse);
         (track, handle)
     }
 
     fn clicker(&self) -> Node {
         let c = &self.control;
-        let (free, fast) = (!c.running(), self.flat_out);
-        let outputs = self.outputs();
-        let x11 = c.there(true).contains(&Way::X11);
-        let seconds = self.interval();
-        let mut body = vec![title(tr!("Time between two clicks or key presses"))];
-
-        let mut time = vec![];
-        for (id, unit) in [(Id::Hours, tr!("h")), (Id::Minutes, tr!("min")), (Id::Seconds, tr!("s")), (Id::Millis, tr!("ms"))] {
-            time.extend([spin(id).on(free && !fast), word(unit), gap(0)]);
-        }
-        if !fast {
-            time.push(word(if seconds > 0.0 { format!("= {}", per_second(seconds)) } else { tr!("Too short: at least 1 ms.").into() }).ink(Ink::Dim));
-        }
-        body.push(row(6, time));
-        body.push(row(6, vec![word(tr!("Vary it by up to")), spin(Id::Vary).on(free && !fast), word(tr!("ms, at random"))]));
-        body.push(check(Id::FlatOut, tr!("As fast as possible"), fast).on(free));
-        if fast {
-            body.push(indented(hint(tr!("As many as the program can take. Many games count only one or two per frame."))));
-        }
+        let free = !c.running();
+        let held = self.how() == How::Held;
+        let mut body = self.profile_choices();
+        body.extend(self.time_choices(free, held));
 
         body.extend([gap(SECTION), title(tr!("What to press"))]);
-        body.extend(self.press_choices(0));
-        body.push(check(Id::Alternate, tr!("Alternate with a second button or key"), self.slots.alternate).on(free));
-        if let [first, second] = &outputs[..] {
-            let turns = tr!("In turn: {first}, {second}. Each press counts as one.", first = shown(&first.name), second = shown(&second.name));
-            let time = if fast { "" } else { tr!("The time above is from one press to the next.") };
-            let mut inside = self.press_choices(1);
-            inside.push(hint(some_words(&[&turns, time])));
-            body.push(indented(column(6, inside)));
-        }
-        if outputs.iter().any(Press::is_key) {
-            body.push(indented(hint(tr!("Keys go to the window that is in front, not to the one below the pointer."))));
-        }
-        let twice = free && self.can_double();
-        body.push(side_by_side(vec![radio(Id::Double(false), tr!("Single click"), !self.double).on(twice), radio(Id::Double(true), tr!("Double click"), self.double).on(twice)]));
+        body.extend(self.press_choices(free, held));
 
         body.extend([gap(SECTION), title(tr!("How long"))]);
-        body.push(radio(Id::Ends(false), tr!("Until I stop it"), !self.ends).on(free));
-        body.push(row(6, vec![radio(Id::Ends(true), tr!("Stop after"), self.ends).on(free), spin(Id::Count).on(free && self.ends), word(tr!("times"))]));
+        body.extend(self.end_choices(free, held));
 
         body.extend([gap(SECTION), title(tr!("Where"))]);
+        let x11 = c.there(true).contains(&Way::X11);
         body.push(radio(Id::Place(false), tr!("Wherever the pointer is"), !self.place).on(free));
         let spot = free && self.fixed();
         body.push(row(
@@ -459,9 +423,168 @@ impl App {
         }
 
         body.extend([gap(SECTION), title(tr!("Hotkey"))]);
-        let works = self.key_works();
-        let state = if works { tr!("starts and stops, whichever window is in front.") } else { tr!("ONLY WORKS IN THIS WINDOW SO FAR") };
-        body.push(row(8, vec![tag(c.shown_key(), if works { Mark::Ok } else { Mark::Warn }), button(Id::ChangeKey, tr!("Change"), Shape::Tool).on(free), word(state)]));
+        body.extend(self.hotkey_choices(free));
+        column(6, body)
+    }
+
+    /// Which one is in use, and what can be done with it.
+    fn profile_choices(&self) -> Vec<Node> {
+        let (all, free) = (&self.profiles, !self.control.running());
+        let new = button(Id::NewProfile, tr!("New profile"), Shape::Tool).on(free && all.all.len() < profiles::MOST);
+        if !all.are_used() {
+            return vec![row(8, vec![new, hint(tr!("Keeps all of this page under a name, such as one for each game."))]), gap(SECTION)];
+        }
+        let now = all.current();
+        let name = tr!("Profiles");
+        let one = |p: &profiles::Profile| {
+            let words = p.key.as_ref().map_or_else(|| p.name.clone(), |key| format!("{} ({})", p.name, key.shown()));
+            radio(Id::Profile(p.number), &words, p.number == now.number).on(free).named(format!("{name}: {words}"))
+        };
+        let mut body = vec![title(name), part(Kind::Grid(3, all.all.iter().map(one).collect()))];
+        body.push(row(8, vec![new, button(Id::Rename, tr!("Rename"), Shape::Tool).on(free), button(Id::Delete, tr!("Delete"), Shape::Tool).on(free && all.all.len() > 1)]));
+        let own = now.key.as_ref().map_or_else(|| tr!("none yet").into(), Hotkey::shown);
+        let (works, error) = self.control.switch_state(now.number);
+        let mark = if now.key.is_none() {
+            Mark::Info
+        } else if works {
+            Mark::Ok
+        } else {
+            Mark::Warn
+        };
+        let mut line = vec![word(tr!("Its own hotkey:")), tag(own, mark), button(Id::SwitchKey, tr!("Choose"), Shape::Tool).on(free).named(format!("{}: {}", tr!("Its own hotkey"), tr!("Choose")))];
+        if now.key.is_some() {
+            line.push(button(Id::NoSwitchKey, tr!("Remove"), Shape::Tool).on(free).named(format!("{}: {}", tr!("Its own hotkey"), tr!("Remove"))));
+        }
+        body.push(row(8, line));
+        body.push(hint(if now.key.is_none() {
+            tr!("It switches to this profile, whichever window is in front.").into()
+        } else if works {
+            tr!("Switches to this profile, whichever window is in front. The clicks end, if they are going on.").into()
+        } else if self.control.system.is_none() {
+            String::new()
+        } else {
+            let help = tr!("It only works in this window so far. \"Read the keyboard too\" below helps, or a key of your desktop's own keyboard settings with this command: {command}", command = self.command(&format!("--profile {}", quoted(&now.name))));
+            some_words(&[&error.to_string(), &help])
+        }));
+        body.push(gap(SECTION));
+        body
+    }
+
+    /// held: it is held down, so there is no time between two presses.
+    fn time_choices(&self, free: bool, held: bool) -> Vec<Node> {
+        let (fast, seconds) = (self.flat_out, self.interval());
+        let on = free && !held;
+        let mut body = vec![title(tr!("Time between two clicks or key presses"))];
+        let mut time = vec![];
+        for (id, unit) in [(Id::Hours, tr!("h")), (Id::Minutes, tr!("min")), (Id::Seconds, tr!("s")), (Id::Millis, tr!("ms"))] {
+            time.extend([spin(id).on(on && !fast), word(unit), gap(0)]);
+        }
+        if !fast && !held {
+            time.push(word(if seconds > 0.0 { format!("= {}", per_second(seconds)) } else { tr!("Too short: at least 1 ms.").into() }).ink(Ink::Dim));
+        }
+        body.push(row(6, time));
+        body.push(row(6, vec![word(tr!("Vary it by up to")), spin(Id::Vary).on(on && !fast), word(tr!("ms, at random"))]));
+        body.push(check(Id::FlatOut, tr!("As fast as possible"), fast).on(on));
+        if held {
+            body.push(indented(hint(tr!("What is held down has no time between two presses."))));
+        } else if fast {
+            body.push(indented(hint(tr!("As many as the program can take. Many games count only one or two per frame."))));
+        }
+        body
+    }
+
+    /// One key or button, or a sequence, and how it is pressed.
+    fn press_choices(&self, free: bool, held: bool) -> Vec<Node> {
+        let (slots, outputs) = (&self.slots, self.outputs());
+        let mut body = vec![];
+        if !slots.in_turn {
+            let choice = |code: u16, name: &str| radio(Id::Button(code), name, slots.one.button == code).on(free);
+            let own = slots.one.own.as_ref().map_or_else(|| tr!("none yet").into(), |p| shown(&p.name));
+            let mark = if slots.one.own.is_some() { Mark::Ok } else { Mark::Info };
+            body.push(side_by_side(vec![choice(LEFT, tr!("Left")), choice(MIDDLE, tr!("Middle")), choice(RIGHT, tr!("Right"))]));
+            body.push(row(8, vec![choice(OTHER, tr!("Another button or key:")), tag(own, mark).on(free), button(Id::Choose(Target::One), tr!("Choose"), Shape::Tool).on(free)]));
+        }
+        body.push(check(Id::Sequence, tr!("Several in turn, as a sequence"), slots.in_turn).on(free));
+        if slots.in_turn {
+            let mut inside: Vec<Node> = slots.steps.iter().enumerate().map(|(n, step)| self.step_row(n, &step.press, free, held)).collect();
+            inside.push(button(Id::Choose(Target::New), tr!("Add another"), Shape::Tool).on(free && slots.steps.len() < LONGEST));
+            let time = if held {
+                tr!("All of them are held down at the same time.")
+            } else if self.flat_out {
+                tr!("The time is from one press to the next. 0 ms means as fast as possible.")
+            } else {
+                tr!("The time is from one press to the next. 0 ms means the time above.")
+            };
+            inside.push(hint(time));
+            body.push(indented(column(6, inside)));
+        }
+        let keys = outputs.iter().any(Press::is_key);
+        if keys {
+            body.push(indented(hint(tr!("Keys go to the window that is in front, not to the one below the pointer."))));
+        }
+        let (how, once) = (self.how(), if keys || slots.in_turn { tr!("Again and again") } else { tr!("Single click") });
+        let choice = |one: How, name: &str| radio(Id::How(one), name, how == one);
+        body.push(side_by_side(vec![choice(How::Once, once).on(free), choice(How::Twice, tr!("Double click")).on(free && self.can_double()), choice(How::Held, tr!("Hold it down")).on(free)]));
+        if held {
+            body.push(indented(hint(tr!("Such as to mine, or to walk without holding the key yourself. It is let go when you stop, and while you use this window."))));
+        }
+        body
+    }
+
+    /// A step of the sequence, which begin with 0.
+    fn step_row(&self, n: usize, press: &Press, free: bool, held: bool) -> Node {
+        let (place, number) = (n as u8, n + 1);
+        let named = |node: Node, words: &str| node.named(format!("{number}: {words}"));
+        let mut line = vec![word(format!("{number:>2}")), tag(shown(&press.name), Mark::Ok).on(free), named(button(Id::Choose(Target::Step(place)), tr!("Change"), Shape::Tool).on(free), tr!("Change"))];
+        line.extend([word(tr!("then wait")), named(field(Id::Wait(place), LONGEST_WAIT.to_string().len() as i32).on(free && !held), tr!("Milliseconds until the next one")), word(tr!("ms"))]);
+        line.push(named(button(Id::StepUp(place), tr!("Move up"), Shape::Tool).on(free && n > 0), tr!("Move up")));
+        line.push(named(button(Id::StepOut(place), tr!("Remove"), Shape::Tool).on(free && self.slots.steps.len() > 1), tr!("Remove")));
+        row(6, line)
+    }
+
+    fn end_choices(&self, free: bool, held: bool) -> Vec<Node> {
+        let ends = self.ends();
+        let choice = |one: Ends, name: &str| radio(Id::Ends(one), name, ends == one);
+        let mut body = vec![choice(Ends::Never, tr!("Until I stop it")).on(free)];
+        body.push(row(6, vec![choice(Ends::Count, tr!("Stop after")).on(free && !held), spin(Id::Count).on(free && ends == Ends::Count), word(tr!("times"))]));
+        let mut time = vec![choice(Ends::Time, tr!("Stop after")).on(free).named(tr!("Stop after some time"))];
+        for (id, unit) in [(Id::EndHours, tr!("h")), (Id::EndMinutes, tr!("min")), (Id::EndSeconds, tr!("s"))] {
+            time.extend([spin(id).on(free && ends == Ends::Time), word(unit)]);
+        }
+        if ends == Ends::Time && self.end_time() == 0.0 {
+            time.push(word(tr!("Too short: at least 1 s.")).ink(Ink::Dim));
+        }
+        body.push(row(6, time));
+        let rests = free && !held && self.rests;
+        let pause = vec![
+            check(Id::Rests, tr!("Pause after every"), self.rests && !held).on(free && !held),
+            spin(Id::RestAfter).on(rests),
+            word(tr!("times for")),
+            spin(Id::RestSeconds).on(rests),
+            word(tr!("s")),
+            spin(Id::RestMillis).on(rests),
+            word(tr!("ms")),
+        ];
+        body.push(row(6, pause));
+        body
+    }
+
+    fn hotkey_choices(&self, free: bool) -> Vec<Node> {
+        let c = &self.control;
+        let (works, down) = (self.key_works(), c.while_down());
+        let state = if !works {
+            tr!("only works in this window so far.")
+        } else if down {
+            tr!("clicks, whichever window is in front.")
+        } else {
+            tr!("starts and stops, whichever window is in front.")
+        };
+        let mut body = vec![row(8, vec![tag(c.shown_key(), if works { Mark::Ok } else { Mark::Warn }), button(Id::ChangeKey, tr!("Change"), Shape::Tool).on(free), word(state)])];
+        body.push(radio(Id::WhileDown(false), tr!("Press it to start, and once more to stop"), !down).on(free));
+        body.push(radio(Id::WhileDown(true), tr!("Clicks only while it is held down"), down).on(free));
+        if down {
+            body.extend(self.hitch().map(|words| indented(hint(words))));
+        }
         let note = some_words(&[&self.why(), &c.hotkey.price()]);
         if !note.is_empty() {
             body.push(hint(note));
@@ -479,21 +602,22 @@ impl App {
         } else if c.does_games() && works {
             body.push(hint(tr!("It also works in windows that keep every key for themselves.")));
         }
-        column(6, body)
+        body
     }
 
-    /// To choose the first or the second one that gets pressed (0 or 1).
-    fn press_choices(&self, which: u8) -> Vec<Node> {
-        let (free, slot) = (!self.control.running(), &self.slots.both[which as usize]);
-        let choice = |code: u16, name: &str| {
-            let one = radio(Id::Button(which, code), name, slot.button == code).on(free);
-            if which == 0 { one } else { one.named(format!("{}: {name}", tr!("Second one"))) }
-        };
-        let own = slot.own.as_ref().map_or_else(|| tr!("none yet").into(), |p| shown(&p.name));
-        vec![
-            side_by_side(vec![choice(LEFT, tr!("Left")), choice(MIDDLE, tr!("Middle")), choice(RIGHT, tr!("Right"))]),
-            row(8, vec![choice(OTHER, tr!("Another button or key:")), tag(own, if slot.own.is_some() { Mark::Ok } else { Mark::Info }).on(free), button(Id::ChoosePress(which), tr!("Choose"), Shape::Tool).on(free)]),
-        ]
+    /// What to know about holding the hotkey down on this desktop.
+    fn hitch(&self) -> Option<String> {
+        let c = &self.control;
+        let key = c.shown_key();
+        if !self.key_works() {
+            return Some(tr!("This needs a hotkey that the app hears itself. With a shortcut of your desktop for --toggle, it starts and stops.").into());
+        }
+        Some(match c.hitch()? {
+            Hitch::Silent => tr!("This version of KDE Plasma doesn't tell when {key} is let go. For this, press \"Read the keyboard too\" below.", key = key),
+            Hitch::OwnKeys => tr!("KDE Plasma takes {key} for let go as soon as the app itself lets go of a key. To press keys this way, press \"Read the keyboard too\" below. Mouse buttons work without it.", key = key),
+            Hitch::OtherKeys => tr!("KDE Plasma also takes {key} for let go when you let go of another key meanwhile, such as one to walk with. Then the clicks end. \"Read the keyboard too\" below prevents that.", key = key),
+            Hitch::ModsFirst => tr!("Let go of the last key of {key} first. Otherwise your desktop doesn't tell that it was let go, and the clicks go on until you press it once more.", key = key),
+        })
     }
 
     fn test(&self, more: i32) -> Node {
@@ -535,11 +659,11 @@ impl App {
             }
             for &way in ways {
                 let mark = if used == Some(way) {
-                    Some((Mark::Ok, tr!(" OK ")))
+                    Some((Mark::Ok, tr!("In use")))
                 } else if let Some(whole) = c.also(way).filter(|_| !clicks) {
-                    Some(if whole { (Mark::Ok, tr!("AS WELL")) } else { (Mark::Info, tr!("PARTLY")) })
+                    Some(if whole { (Mark::Ok, tr!("As well")) } else { (Mark::Info, tr!("Partly")) })
                 } else if c.system.is_some() && !there.contains(&way) {
-                    Some((Mark::Info, tr!("NOT HERE")))
+                    Some((Mark::Info, tr!("Not here")))
                 } else {
                     None
                 };
@@ -551,7 +675,7 @@ impl App {
         body.push(hint(tr!("It says what this system offers, what heard the hotkey, and what failed. The app keeps the newest one in ~/.config/tux-clicker/report.txt. It holds nothing personal, and is sent nowhere.")));
         body.extend([gap(SECTION), title(tr!("Without a hotkey"))]);
         body.push(text(tr!("Every desktop can start a command with a key of its own keyboard settings. This one starts and stops the clicks while the window is open:")));
-        body.push(part(Kind::Command(self.command())));
+        body.push(part(Kind::Command(self.command("--toggle"))));
         body.push(button(Id::CopyCommand, self.copy_words(Id::CopyCommand, tr!("Copy the command")), Shape::Push));
         column(6, body)
     }
@@ -562,21 +686,17 @@ impl App {
     }
 
     fn settings(&self) -> Node {
-        let t = &self.theme;
-        let mut body = vec![title(tr!("Screen"))];
-        body.extend(self.look_choices());
-        if t.retro {
-            body.push(check(Id::Pointer, tr!("Retro mouse pointer in the color of the screen"), t.pointer));
-            if !is_tiling() {
-                body.push(check(Id::Frame, tr!("Retro window frame, instead of the one of your desktop"), t.frame));
-            }
-        }
+        let mut body = vec![title(tr!("Text size"))];
+        body.push(self.size_choices());
+        body.push(hint(tr!("The colors, light or dark, the font and the window frame are those of your desktop.")));
+
         body.extend([gap(SECTION), title(tr!("Language"))]);
         body.extend(self.language_choices());
 
-        body.extend([gap(SECTION), title(tr!("Start and sounds"))]);
-        body.extend(self.first_moments());
-        body.push(button(Id::Tour, tr!("Show the welcome screen again"), Shape::Push));
+        if self.can_sound {
+            body.extend([gap(SECTION), title(tr!("Sounds"))]);
+            body.extend(self.sound_choice());
+        }
 
         body.extend([gap(SECTION), title(tr!("New versions"))]);
         let mut line = vec![button(Id::Check, tr!("Check for updates"), Shape::Push).on(!self.news.asking && self.news.coming.is_none())];
@@ -600,7 +720,7 @@ impl App {
         let free = !self.carrying && !self.control.running();
         body.push(row(8, vec![button(Id::Save, tr!("Save the settings to a file"), Shape::Push).on(free), button(Id::Load, tr!("Load settings from a file"), Shape::Push).on(free)]));
         body.push(hint(if self.carried.is_empty() {
-            tr!("For another PC, or before you install the system again: the choices on this page, the hotkey, and those of the page CLICKER.").into()
+            tr!("For another PC, or before you install the system again: the choices on this page, the hotkey, and those of the page Clicker, with all profiles.").into()
         } else {
             self.carried.to_string()
         }));
@@ -608,6 +728,9 @@ impl App {
         body.extend([gap(SECTION), title(tr!("Logs"))]);
         body.push(button(Id::Logs, tr!("Open the logs folder"), Shape::Push));
         body.push(hint(tr!("Each time the app is open, a file in {folder} keeps what it did and when: which clicks it made, and what failed. The newest 60 stay.", folder = logs::folder().display())));
+
+        body.extend([gap(SECTION), title(tr!("Help"))]);
+        body.push(button(Id::Tour, tr!("Show the welcome screen again"), Shape::Push));
 
         body.extend([gap(SECTION), title(tr!("License"))]);
         body.push(button(Id::Licenses, tr!("Licenses and bundled components"), Shape::Push));
@@ -624,23 +747,8 @@ impl App {
         part(Kind::Grid(columns, all.into_iter().map(|(id, text, on)| radio(id, text, on).named(format!("{name}: {text}"))).collect()))
     }
 
-    /// The old screen or the desktop, the color, the size of the text and the effects.
-    fn look_choices(&self) -> Vec<Node> {
-        let t = &self.theme;
-        let mut body = vec![
-            check(Id::Retro, tr!("Retro look, like an old computer"), !t.wants_plain),
-            indented(hint(tr!("Turned off, the app takes the colors, light or dark, the font and the window frame from your desktop."))),
-        ];
-        if t.retro {
-            body.push(Self::grid(4, tr!("Screen color"), PALETTES.iter().enumerate().map(|(n, p)| (Id::Colour(n as u8), tr(p.name), n == t.palette)).collect()));
-        }
-        body.push(hint(tr!("Text size")));
-        body.push(Self::grid(5, tr!("Text size"), SIZES.iter().enumerate().map(|(n, s)| (Id::Size(n as u8), tr(s.1), s.0 == t.chosen_size())).collect()));
-        if t.retro {
-            body.push(hint(tr!("Old-screen effects: scan lines, a glow in the middle, dark corners, and what moves in the header.")));
-            body.push(Self::grid(3, tr!("Old-screen effects"), EFFECTS.iter().enumerate().map(|(n, e)| (Id::Effect(n as u8), tr(e.1), n == t.effect)).collect()));
-        }
-        body
+    fn size_choices(&self) -> Node {
+        Self::grid(5, tr!("Text size"), SIZES.iter().enumerate().map(|(n, s)| (Id::Size(n as u8), tr(s.1), s.0 == self.theme.chosen_size())).collect())
     }
 
     /// Each language by its own name.
@@ -653,19 +761,8 @@ impl App {
         body
     }
 
-    /// The startup screen and the sounds.
-    fn first_moments(&self) -> Vec<Node> {
-        let t = &self.theme;
-        let mut body = vec![];
-        if t.retro {
-            body.push(check(Id::Startup, tr!("Startup screen"), t.startup));
-            body.push(indented(hint(tr!("Two seconds like on an old computer. Any key skips it."))));
-        }
-        if self.can_sound {
-            body.push(check(Id::Sounds, tr!("Terminal sounds"), t.sounds));
-            body.push(indented(hint(tr!("At the start, and when the clicks begin, end or fail."))));
-        }
-        body
+    fn sound_choice(&self) -> [Node; 2] {
+        [check(Id::Sounds, tr!("Play sounds"), self.theme.sounds), indented(hint(tr!("When the clicks begin, end or fail, and when a hotkey switches the profile.")))]
     }
 
     /// The box for the updates, and what it does.
@@ -731,25 +828,19 @@ impl App {
                     gap(2),
                     part(tr!("It clicks for you"), tr!("Choose how fast it clicks and what it presses. Then point at the target and press {key}. It starts and stops the clicks, whichever window is in front.", key = key)),
                     part(tr!("Your desktop may ask first"), tr!("On Wayland, a program needs your permission to click and to hear the hotkey. If a window asks for that, say yes. The app tells you when something is missing.").into()),
-                    part(tr!("You can always stop it"), tr!("Press {key} again, or move the pointer over this window: the clicks pause there, and you can press STOP.", key = key)),
+                    part(tr!("You can always stop it"), tr!("Press {key} again, or move the pointer over this window: the clicks pause there, and you can press Stop.", key = key)),
                     part(tr!("It stays on your PC"), tr!("Nothing about you or your PC is sent anywhere.").into()),
                 ]);
                 (tr!("Welcome to Tux Clicker"), inside)
             }
             1 => {
-                let mut inside = self.look_choices();
-                inside.extend(self.first_moments());
-                inside.push(hint(tr!("All of this is in Settings as well.")));
-                (tr!("How should the screen look?"), inside)
-            }
-            2 => {
                 let about = [
-                    tr!("How fast, what to press, how long and where. Here you also choose the hotkey."),
+                    tr!("How fast, what to press, how long and where, with a profile for each game if you like. Here you also choose the hotkey."),
                     tr!("A box that counts what arrives. Try your clicks there first."),
                     tr!("Which ways to click and to hear the hotkey your PC has, and a report for when something doesn't work."),
-                    tr!("The look, the language, new versions, the logs and the licenses."),
+                    tr!("The text size, the language, the sounds, new versions, the logs and the licenses."),
                 ];
-                (tr!("Where things are"), PAGES.map(tr).into_iter().zip(about).map(|(name, words)| part(&self.page_name(name), words.into())).collect())
+                (tr!("Where things are"), PAGES.map(tr).into_iter().zip(about).map(|(name, words)| part(name, words.into())).collect())
             }
             _ => {
                 let mut inside = self.daily_check();
@@ -767,17 +858,30 @@ impl App {
 
     fn dialog_box(&self, b: &mut Builder, layout: &mut Layout, room: Rect, dialog: &Dialog) {
         let t = &self.theme;
-        let (edge, margin, bar) = (t.u(EDGE), t.u(11), t.font(false) + t.u(8));
+        let (margin, bar) = (t.u(16), t.font(false) + t.u(18));
         let (wide, tall) = match dialog {
             Dialog::Licenses(..) => (860, Some(620)),
-            Dialog::Welcome(..) => (760, Some(600)),
+            Dialog::Welcome(..) => (760, Some(540)),
             _ => (480, None),
         };
         let width = t.px(wide).min(room.w - t.u(24));
-        let inside = width - 2 * (edge + margin);
+        let inside = width - 2 * margin;
         let leave = |text: &str| button(Id::Leave, text, Shape::Push);
         let body = column(6, match dialog {
             Dialog::Hotkey(question) => vec![title(tr!("Press the key that should start and stop the clicks. Any key will do, alone or with Ctrl, Shift, Alt or Super.")), hint(question.said.to_string()), leave(tr!("Cancel"))],
+            Dialog::Switch(number, question) => {
+                let name = self.profiles.get(*number).map_or("", |one| &one.name);
+                vec![title(&tr!("Press the key that should switch to the profile {name}. Any key will do, alone or with Ctrl, Shift, Alt or Super.", name = name)), hint(question.said.to_string()), leave(tr!("Cancel"))]
+            }
+            Dialog::Name(number, said) => {
+                let words = if number.is_some() { tr!("What should this profile be called?") } else { tr!("What should the new profile be called? It begins with the choices of now.") };
+                let mut inside = vec![title(words), field(Id::Name, LONGEST_NAME as i32).named(tr!("Name of the profile"))];
+                if !said.is_empty() {
+                    inside.push(hint(said.to_string()));
+                }
+                inside.push(row(8, vec![button(Id::Yes, if number.is_some() { tr!("Rename") } else { tr!("Make it") }, Shape::Push), leave(tr!("Cancel"))]));
+                inside
+            }
             Dialog::Press(_, question) => vec![title(tr!("Press the key that should be pressed again and again, or click here with the mouse button that should.")), hint(question.said.to_string()), leave(tr!("Cancel"))],
             Dialog::Message(message) => vec![text(message.to_string()), leave(tr!("OK"))],
             Dialog::Sure(Wish::Replace(path)) => {
@@ -787,20 +891,25 @@ impl App {
             Dialog::Sure(Wish::Load(path, _)) => vec![
                 title(tr!("Load these settings?")),
                 text(path.display().to_string()),
-                hint(tr!("They replace the choices on this page, the hotkey, and those of the page CLICKER. The settings of now are saved first, in {path}", path = before().display())),
+                hint(tr!("They replace the choices on this page, the hotkey, and those of the page Clicker, with all profiles. The settings of now are saved first, in {path}", path = before().display())),
                 row(8, vec![button(Id::Yes, tr!("Load them"), Shape::Push), leave(tr!("Cancel"))]),
             ],
+            Dialog::Sure(Wish::Forget(number)) => {
+                let name = self.profiles.get(*number).map_or("", |one| &one.name);
+                vec![text(tr!("Delete the profile {name}? This can't be undone.", name = name)), row(8, vec![button(Id::Yes, tr!("Delete"), Shape::Push), leave(tr!("Cancel"))])]
+            }
             Dialog::Licenses(..) => vec![leave(tr!("Close"))],
             Dialog::Welcome(..) => vec![leave(tr!("Skip"))],
         });
         let high = b.height(&body, inside);
-        let frame = 2 * (edge + margin) + bar;
+        let frame = bar + margin;
         let total = tall.map_or(high + frame, |tall| t.px(tall).min(room.h - t.u(24)));
         let at = rect(room.x + (room.w - width) / 2, room.y + ((room.h - total) / 2).max(0), width, total);
         layout.dialog = at;
-        b.draw(at, Look::Button { fill: Ink::Bg, line: if self.hands.active { Ink::Side } else { Ink::Line }, thick: t.line(if t.retro { 2 } else { 1 }) });
-        self.title_bar(b, rect(at.x + edge, at.y + edge, at.w - 2 * edge, bar), dialog.title(), &[(Id::LeaveSign, CLOSE, tr!("Close"))]);
-        let place = rect(at.x + edge + margin, at.y + edge + bar + margin, inside, total - frame);
+        b.outlined(at, Ink::Bg, Ink::Edge, 1, ROUND);
+        b.text(dialog.title(), at.x + margin, at.y + t.u(9), Ink::Dim, Style::Title);
+        self.signs(b, rect(at.x, at.y, at.w - t.u(2), bar), &[(Id::LeaveSign, CLOSE, tr!("Close"))]);
+        let place = rect(at.x + margin, at.y + bar, inside, total - frame);
         match dialog {
             Dialog::Licenses(own, first) => {
                 let choice = Self::grid(2, tr!("Licenses"), vec![(Id::Own(true), "Tux Clicker (GPL-3.0-or-later)", *own), (Id::Own(false), tr!("Bundled components"), !*own)]);
@@ -843,8 +952,8 @@ impl App {
     /// Of a long text, only the lines that show are looked at closely. first: the line at the top.
     fn long_text(&self, b: &mut Builder, layout: &mut Layout, paper: Rect, words: &str, first: i32) {
         let t = &self.theme;
-        b.draw(paper, Look::Button { fill: Ink::Raised, line: Ink::Line, thick: t.line(1) });
-        let view = paper.inset(t.line(1));
+        b.outlined(paper, Ink::Raised, Ink::Line, 1, CURVE);
+        let view = paper.inset(t.u(4));
         let font = t.font(false);
         let mut lines = wrapped(words, (view.w - t.u(8) - t.u(BAR)) as f32, |c| t.letters.letter(c, font, Style::Text));
         let is_rule = |line: &str| !line.is_empty() && line.bytes().all(|c| c == b'=');

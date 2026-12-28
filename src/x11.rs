@@ -16,8 +16,9 @@ use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
 use crate::base::{Bell, Halt, Res, failed, hold, wait_for};
-use crate::clicks::{Mouse, Turns};
+use crate::clicks::{Mouse, Turns, our_mods};
 use crate::codes::{ALT, CTRL, LAST_BUTTON, LAST_KEY, LEFT, Mods, SHIFT, SUPER, X_OFFSET, is_key, x_button};
+use crate::hotkey::{Stroke, Wanted};
 
 const HELD: f64 = 0.02; // seconds that a click waits for the one before it. Longer than that, and the user holds the button down
 const DEAF: f64 = 1.0; // seconds after which a program that doesn't answer isn't waited for
@@ -221,7 +222,7 @@ impl Mouse for XTest {
         0.0
     }
 
-    fn prepare(&mut self, turns: Turns) -> bool {
+    fn prepare(&mut self, turns: &Turns) -> bool {
         turns.all().all(|code| (1..=LAST_KEY).contains(&code) || (LEFT..=LAST_BUTTON).contains(&code))
     }
 
@@ -305,7 +306,7 @@ pub struct Grab {
 }
 
 impl Grab {
-    pub fn new(code: u16, mods: Mods, pressed: impl Fn() + Send + 'static) -> Res<Grab> {
+    pub fn new(code: u16, mods: Mods, heard: impl Fn(Stroke) + Send + 'static) -> Res<Grab> {
         let (x, root) = connect()?;
         if x.xkb_use_extension(1, 0)?.reply().is_ok_and(|r| r.supported) {
             // so that a key that is held doesn't look as if it was let go all the time
@@ -328,13 +329,18 @@ impl Grab {
         let bell = Arc::new(Bell::new()?);
         let end = bell.clone();
         let thread = std::thread::Builder::new().name("hotkey".into()).spawn(move || {
-            let _ = Self::listen(&x, key, &end, pressed); // the connection ends with this thread, and that gives the key back
+            let mut told = false;
+            let _ = Self::listen(&x, key, &end, &heard, &mut told); // the connection ends with this thread, and that gives the key back
+            if told {
+                heard(Stroke::Up); // nobody will say that any more
+            }
         })?;
         hold(&GRABS).0 += 1;
         Ok(Grab { bell, thread: Some(thread) })
     }
 
-    fn listen(x: &RustConnection, key: u8, end: &Bell, pressed: impl Fn()) -> Res<()> {
+    /// told: whether the last thing that it told is that the key is down.
+    fn listen(x: &RustConnection, key: u8, end: &Bell, heard: &impl Fn(Stroke), told: &mut bool) -> Res<()> {
         let mut down = false;
         let mut whole = 0; // a key that was pressed while this had the keyboard
         loop {
@@ -357,7 +363,8 @@ impl Grab {
                     hold(&GRABS).1 = Some(Instant::now());
                     RETURNED.notify_all();
                     if !down && e.detail == key {
-                        pressed();
+                        *told = true;
+                        heard(Stroke::Down);
                     }
                     down = true;
                 }
@@ -366,6 +373,9 @@ impl Grab {
                 return Ok(());
             }
             down = down && x.query_keymap()?.reply()?.keys[key as usize / 8] >> (key % 8) & 1 == 1;
+            if !down && std::mem::take(told) {
+                heard(Stroke::Up);
+            }
         }
     }
 }
@@ -388,27 +398,38 @@ fn awake(sockets: &str, display: &str) -> bool {
     sockets.lines().map(|line| line.split_whitespace().collect::<Vec<_>>()).any(|words| words.get(5) == Some(&CONNECTED) && words.last().is_some_and(|last| last.trim_start_matches('@') == path))
 }
 
-/// Hears one key in passing, and leaves it to the program that it was typed for. On X11 that is so in every window. On Wayland the X server only gets
+/// One of our keys that is down.
+#[derive(Clone, Copy)]
+struct Held {
+    code: u16,
+    /// When it was last heard of.
+    last: Instant,
+    /// What it is for. None: it came with other modifiers.
+    what: Option<u32>,
+}
+
+/// Hears some keys in passing, and leaves them to the program that they were typed for. On X11 that is so in every window. On Wayland the X server only gets
 /// what is typed while a program made for X11 is in front, and many games are. It also works while a program keeps all keys for itself.
 pub struct Ear {
     /// The X server may come and go, as on Wayland. It doesn't get all keys there.
     pub later: bool,
-    key: Arc<Mutex<(u16, Mods)>>,
+    keys: Arc<Mutex<Vec<Wanted>>>,
     bell: Arc<Bell>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Ear {
-    pub fn new(code: u16, mods: Mods, later: bool, pressed: impl Fn() + Send + 'static, lost: impl Fn() + Send + 'static) -> Res<Ear> {
+    /// heard: what the key is for, and what happened to it.
+    pub fn new(keys: Vec<Wanted>, later: bool, heard: impl Fn(u32, Stroke) + Send + 'static, lost: impl Fn() + Send + 'static) -> Res<Ear> {
         let first = if later { None } else { Some(Self::open()?) };
-        let (key, bell) = (Arc::new(Mutex::new((code, mods))), Arc::new(Bell::new()?));
-        let (now, end) = (key.clone(), bell.clone());
+        let (keys, bell) = (Arc::new(Mutex::new(keys)), Arc::new(Bell::new()?));
+        let (now, end) = (keys.clone(), bell.clone());
         let thread = std::thread::Builder::new().name("hotkey".into()).spawn(move || {
             let display = std::env::var("DISPLAY").unwrap_or_default();
             let mut open = first;
             loop {
                 if let Some(x) = &open
-                    && Self::listen(x, &now, &end, &pressed).is_ok()
+                    && Self::listen(x, &now, &end, &heard).is_ok()
                 {
                     return;
                 }
@@ -421,7 +442,7 @@ impl Ear {
                 open = std::fs::read_to_string("/proc/net/unix").is_ok_and(|list| awake(&list, &display)).then(|| Self::open().ok()).flatten();
             }
         })?;
-        Ok(Ear { later, key, bell, thread: Some(thread) })
+        Ok(Ear { later, keys, bell, thread: Some(thread) })
     }
 
     fn open() -> Res<RustConnection> {
@@ -436,32 +457,52 @@ impl Ear {
         Ok(x)
     }
 
-    pub fn change(&self, code: u16, mods: Mods) {
-        *hold(&self.key) = (code, mods);
+    pub fn change(&self, keys: Vec<Wanted>) {
+        *hold(&self.keys) = keys;
     }
 
     /// Until the end, or an error when the server is gone.
-    fn listen(x: &RustConnection, key: &Mutex<(u16, Mods)>, end: &Bell, pressed: &impl Fn()) -> Res<()> {
-        let mut down: Option<Instant> = None;
+    fn listen(x: &RustConnection, keys: &Mutex<Vec<Wanted>>, end: &Bell, heard: &impl Fn(u32, Stroke)) -> Res<()> {
+        let mut down = vec![];
+        let result = Self::hear(x, keys, end, heard, &mut down);
+        // nobody will say any more that these were let go
+        down.into_iter().filter_map(|held| held.what).for_each(|what| heard(what, Stroke::Up));
+        result
+    }
+
+    fn hear(x: &RustConnection, keys: &Mutex<Vec<Wanted>>, end: &Bell, heard: &impl Fn(u32, Stroke), down: &mut Vec<Held>) -> Res<()> {
         loop {
-            while let Some(event) = x.poll_for_event()? {
-                let (code, mods) = *hold(key);
-                let number = u32::from(code) + u32::from(X_OFFSET);
-                match event {
-                    Event::XinputRawKeyPress(e) if e.detail == number => {
-                        // some servers for remote desktops send a key that is held again and again
-                        let again = down.is_some_and(|then| then.elapsed() < STILL);
-                        down = Some(Instant::now());
-                        if !again && Self::held(x, code)? == mods {
-                            pressed();
-                        }
+            match x.poll_for_event()? {
+                Some(Event::XinputRawKeyPress(e)) => {
+                    let code = (e.detail as u16).saturating_sub(u16::from(X_OFFSET));
+                    let ours: Vec<Wanted> = hold(keys).iter().filter(|key| key.code == code).copied().collect();
+                    if ours.is_empty() {
+                        continue;
                     }
-                    Event::XinputRawKeyRelease(e) if e.detail == number => down = None,
-                    _ => {}
+                    let before = down.extract_if(.., |held| held.code == code).next();
+                    // some servers for remote desktops send a key that is held again and again
+                    if let Some(held) = before.filter(|held| held.last.elapsed() < STILL) {
+                        down.push(Held { last: Instant::now(), ..held });
+                        continue;
+                    }
+                    // what this app holds down itself isn't pressed by the user
+                    let (mods, own) = (Self::held(x, code)?.0, our_mods().0);
+                    let what = ours.iter().find(|key| key.mods.0 | own == mods | own).map(|key| key.what);
+                    down.push(Held { code, last: Instant::now(), what });
+                    if let Some(what) = what {
+                        heard(what, Stroke::Down);
+                    }
                 }
-            }
-            if wait_for(&[x.stream().as_fd(), end.as_fd()], None)[1] {
-                return Ok(());
+                Some(Event::XinputRawKeyRelease(e)) => {
+                    let code = (e.detail as u16).saturating_sub(u16::from(X_OFFSET));
+                    down.extract_if(.., |held| held.code == code).filter_map(|held| held.what).for_each(|what| heard(what, Stroke::Up));
+                }
+                Some(_) => {}
+                None => {
+                    if wait_for(&[x.stream().as_fd(), end.as_fd()], None)[1] {
+                        return Ok(());
+                    }
+                }
             }
         }
     }
