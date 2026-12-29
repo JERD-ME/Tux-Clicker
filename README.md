@@ -4,7 +4,7 @@
 
 An auto clicker for Linux desktops, on X11 and Wayland, in one file (an AppImage). It is written in Rust. It has the colors, light or dark, and the font of your desktop. Tux shows whether it is on: he is calm while it is off, and angry while it clicks.
 
-- Any time between two clicks from 1 ms up, evenly or varied at random, or **as fast as possible**
+- You type **how many clicks per second** you want, or the time between two of them, from 1 ms up. They come evenly or varied at random. Or it clicks **as fast as possible**
 - It presses any mouse button, side buttons included, or any key of the keyboard. You choose it by pressing it
 - Or a **sequence** of up to 20 of them in turn, each with its own time until the next one if you like. As fast as possible, that is as fast as one alone
 - Or it **holds them down**, one or several at once, such as to mine or to walk
@@ -16,7 +16,7 @@ An auto clicker for Linux desktops, on X11 and Wayland, in one file (an AppImage
 - It never clicks on its own window, except on the test pad
 - In English, Deutsch, Español, Français and Português (Brasil)
 
-**This is version 1.1.1.**
+**This is version 1.1.2.**
 
 ![The page Clicker, with everything that can be chosen for the clicks](assets/window.png)
 
@@ -85,7 +85,8 @@ The page Clicker shows below the hotkey which ways are listening, and which one 
 Choose "Only while I hold down a mouse button" under "When" on the page Clicker, and which button: left, middle, right, back or forward. Start or the hotkey switches this on and off. While it is on:
 
 - Hold the button down in any window, and the clicks go on until you let go of it. The time between two clicks, the number of times and all else on the page count for each hold.
-- A press that is shorter than 0.15 seconds stays an ordinary click.
+- "Start to click after" says how long the button has to be down before the clicks begin, 50 ms unless you change it. A shorter press stays an ordinary click. With less time it starts sooner, but at a high speed an ordinary click can turn into several, because you hold it down for a moment as well. If that happens, take 100 or 150 ms.
+- If the app clicks with the button that you hold, your own press counts as the first click. So the time can't be less than 20 ms, because many games overlook a shorter click.
 - In the window of the app, the button does what it always does, except on the test pad. So you can always press Stop.
 - If the app clicks with the same button that you hold, nothing can be dragged with it in other windows. Moving the mouse, the wheel and the other buttons work as always.
 - If it presses something else, the program below the pointer gets your press as well.
@@ -140,7 +141,7 @@ The hotkeys of profiles work at once on X11 and KDE Plasma. On other desktops th
 
 ## As fast as possible
 
-This has no fixed limit. The app makes as many clicks as the desktop and the program below the pointer can take, and holds back when they fall behind. Without that, the clicks would pile up and go on for many seconds after you stop them.
+This has no fixed limit, while a number of clicks per second that you type ends at 1,000. The app makes as many clicks as the desktop and the program below the pointer can take, and holds back when they fall behind. Without that, the clicks would pile up and go on for many seconds after you stop them.
 
 Clicks per second that arrived in a small test program, on a cloud computer with 4 cores:
 

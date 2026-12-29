@@ -8,4 +8,4 @@ What is worth a close look:
 - **The keyboards:** `src/keyboards.rs` reads them to look for the hotkey. No key is kept, written down or sent.
 - **The mice:** `src/mice.rs` reads them only while the user has the clicks go with a mouse button. Nothing of that is kept, written down or sent.
 - **The updates:** `src/updates.rs` and `src/renew.rs` only take a file of this project's releases on GitHub, over an encrypted connection, with the checksum that GitHub shows for it.
-- **The door to the open window:** `src/instance.rs` is a socket in the user's own folder, for `--start`, `--stop` and `--toggle`.
+- **The door to the open window:** `src/instance.rs` is a socket in the user's own folder, for `--start`, `--stop`, `--toggle` and `--profile`.

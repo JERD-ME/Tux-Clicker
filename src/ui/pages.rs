@@ -2,7 +2,7 @@
 
 use std::sync::atomic::Ordering::Relaxed;
 
-use super::{Ends, Id};
+use super::{Ends, Id, Pace};
 use super::app::{App, HOLD, NUMBERS};
 use super::canvas::{Rect, Style, rect};
 use super::dialogs::{Dialog, TOUR, Wish, licenses};
@@ -483,24 +483,38 @@ impl App {
 
     /// held: it is held down, so there is no time between two presses.
     fn time_choices(&self, free: bool, held: bool) -> Vec<Node> {
-        let (fast, seconds) = (self.flat_out, self.interval());
-        let on = free && !held;
-        let mut body = vec![title(tr!("Time between two clicks or key presses"))];
-        let mut time = vec![];
+        let (pace, seconds, on) = (self.pace, self.interval(), free && !held);
+        let choice = |one: Pace, name: &str| radio(Id::Pace(one), name, pace == one).on(on);
+        let shortest = self.shortest();
+        let limit = |one: Pace| (pace == one && !held && seconds > 0.0 && seconds < shortest * 0.999).then(|| {
+            let most = tr!("No more than {n} per second arrive complete here, so it clicks that often.", n = thousands((1.0 / shortest).round() as u64));
+            let more = if self.how() == How::Twice { "" } else { tr!("\"As fast as possible\" can do more.") };
+            indented(hint(some_words(&[&most, more])))
+        });
+        let mut body = vec![title(tr!("How fast"))];
+        let mut time = vec![choice(Pace::Time, tr!("One every"))];
         for (id, unit) in [(Id::Hours, tr!("h")), (Id::Minutes, tr!("min")), (Id::Seconds, tr!("s")), (Id::Millis, tr!("ms"))] {
-            time.extend([spin(id).on(on && !fast), word(unit), gap(0)]);
+            time.extend([spin(id).on(on && pace == Pace::Time), word(unit)]);
         }
-        if !fast && !held {
+        if pace == Pace::Time && !held {
             time.push(word(if seconds > 0.0 { format!("= {}", per_second(seconds)) } else { tr!("Too short: at least 1 ms.").into() }).ink(Ink::Dim));
         }
         body.push(row(6, time));
-        body.push(row(6, vec![word(tr!("Vary it by up to")), spin(Id::Vary).on(on && !fast), word(tr!("ms, at random"))]));
-        body.push(check(Id::FlatOut, tr!("As fast as possible"), fast).on(on));
+        body.extend(limit(Pace::Time));
+        let name = if self.slots.turns().has_button() { tr!("Clicks per second:") } else { tr!("Key presses per second:") };
+        let mut rate = vec![choice(Pace::Rate, name), spin(Id::Rate).on(on && pace == Pace::Rate)];
+        if pace == Pace::Rate && !held {
+            rate.push(word(format!("= {}", tr!("one every {time} ms", time = decimal(general(seconds * 1000.0))))).ink(Ink::Dim));
+        }
+        body.push(row(6, rate));
+        body.extend(limit(Pace::Rate));
+        body.push(choice(Pace::Flood, tr!("As fast as possible")));
         if held {
             body.push(indented(hint(tr!("What is held down has no time between two presses."))));
-        } else if fast {
+        } else if pace == Pace::Flood {
             body.push(indented(hint(tr!("As many as the program can take. Many games count only one or two per frame."))));
         }
+        body.push(row(6, vec![word(tr!("Vary it by up to")), spin(Id::Vary).on(on && pace != Pace::Flood), word(tr!("ms, at random"))]));
         body
     }
 
@@ -521,10 +535,10 @@ impl App {
             inside.push(button(Id::Choose(Target::New), tr!("Add another"), Shape::Tool).on(free && slots.steps.len() < LONGEST));
             let time = if held {
                 tr!("All of them are held down at the same time.")
-            } else if self.flat_out {
+            } else if self.flood() {
                 tr!("The time is from one press to the next. 0 ms means as fast as possible.")
             } else {
-                tr!("The time is from one press to the next. 0 ms means the time above.")
+                tr!("The time is from one press to the next. 0 ms means as set above.")
             };
             inside.push(hint(time));
             body.push(indented(column(6, inside)));
@@ -595,6 +609,7 @@ impl App {
         if let Hold::Button(button) = now {
             let choice = |code: u16| radio(Id::HoldButton(code), &shown(&button_name(code)), code == button).on(free);
             body.push(indented(part(Kind::Grid(3, HOLD.into_iter().map(choice).collect()))));
+            body.push(indented(row(6, vec![word(tr!("Start to click after")), spin(Id::HoldDelay).on(free), word(tr!("ms"))])));
             body.push(indented(hint(self.about_holding(button))));
         }
         body
@@ -603,7 +618,8 @@ impl App {
     /// What to know about holding this mouse button down.
     fn about_holding(&self, button: u16) -> String {
         let c = &self.control;
-        let how = tr!("Start or {key} switches this on and off. While it is on, hold the button down in any window to click. A short press stays an ordinary click.", key = c.shown_key());
+        let how = tr!("Start or {key} switches this on and off. While it is on, hold the button down in any window to click.", key = c.shown_key());
+        let short = tr!("A press shorter than that time stays an ordinary click. The shorter the time, the sooner it starts, and the more easily an ordinary click turns into several.");
         let drag = if c.output.all().any(|code| code == button) { tr!("Nothing can be dragged with this button meanwhile, except in this window.") } else { tr!("The program below the pointer gets the press as well.") };
         let password = if !c.button_needs_password() {
             ""
@@ -612,7 +628,7 @@ impl App {
         } else {
             tr!("It can't work here so far: the app has to read your mouse for this, and this system has no pkexec, the program that asks for the password.")
         };
-        some_words(&[&how, drag, password])
+        some_words(&[&how, short, drag, password])
     }
 
     fn read_keyboard(&self, free: bool) -> Node {

@@ -2,8 +2,8 @@
 //! The system lets only the administrator read a mouse, see access.rs. Only the chosen button is looked at, and nothing is kept.
 //!
 //! Where the app clicks with the same button, it takes the mouse for itself while the user holds it, after the desktop was told that it is let go. A
-//! double of the mouse, made for this, hands on everything else meanwhile, such as each move. It lasts only as long as the button is held. When it is
-//! let go, or this app ends for whatever reason, the desktop hears the mouse itself again.
+//! double of the mouse, made for this, hands on everything else meanwhile, such as each move. When the button is let go, or this app ends for whatever
+//! reason, the desktop hears the mouse itself again.
 
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -92,9 +92,10 @@ impl Event {
     }
 }
 
+/// By the clock of the events, which says whole microseconds.
 fn now() -> Duration {
     let now = clock_gettime(ClockId::Monotonic);
-    Duration::new(now.tv_sec.max(0) as u64, now.tv_nsec as u32)
+    Duration::from_secs(now.tv_sec.max(0) as u64) + Duration::from_micros(now.tv_nsec as u64 / 1000)
 }
 
 /// What has to be done about an event while the mouse is ours.
@@ -118,6 +119,17 @@ struct Taken {
 }
 
 impl Taken {
+    /// down: what was down at first. came: what has happened since then. The desktop has heard what was until this time.
+    fn new(mut down: Vec<u16>, came: &[Event], time: Duration) -> Taken {
+        for event in came.iter().filter(|event| event.kind == EV_KEY && event.time <= time) {
+            down.retain(|one| *one != event.code);
+            if event.value > 0 {
+                down.push(event.code);
+            }
+        }
+        Taken { before: down, ..Taken::default() }
+    }
+
     /// held: the button that the app clicks with meanwhile, so that the desktop hears nothing of it.
     fn act(&mut self, event: Event, held: Option<u16>) -> Option<Act> {
         let (kind, code, value) = (event.kind, event.code, event.value);
@@ -213,7 +225,7 @@ impl Mouse {
         unsafe { libc::ioctl(self.file.as_raw_fd(), SET_MASK as libc::Ioctl, &raw const mask) };
     }
 
-    /// The buttons that are down.
+    /// The buttons that are down. The kernel then takes back what it has told of buttons and what wasn't read yet, as this says it already.
     fn down(&self) -> Vec<u16> {
         ask::<96>(&self.file, DOWN).map(|bits| numbers(&bits)).unwrap_or_default()
     }
@@ -221,6 +233,11 @@ impl Mouse {
     /// Does as if the mouse itself had said this. Whoever may hear the mouse hears it.
     fn say(&self, code: u16, down: bool) -> std::io::Result<()> {
         (&self.file).write_all(&[uinput::event(EV_KEY, code, down.into()), uinput::event(EV_SYN, 0, 0)].concat())
+    }
+
+    /// Whether it is still plugged in.
+    fn is_there(&self) -> bool {
+        ask::<8>(&self.file, IDS).is_ok()
     }
 
     /// What has come since the last time. Nothing: the mouse is gone.
@@ -242,11 +259,10 @@ impl Mouse {
         self.listen(false);
         self.read_all();
         self.lost = false;
-        if watch.hide
-            && let Double::Maker(maker) = std::mem::replace(&mut self.double, Double::None)
-        {
-            self.double = self.like(maker).map_or(Double::None, |double| Double::There(double, Instant::now()));
-        }
+        self.double = match std::mem::replace(&mut self.double, Double::None) {
+            Double::Maker(maker) if watch.hide => self.like(maker).map_or(Double::None, |double| Double::There(double, Instant::now())),
+            other => other,
+        };
     }
 
     /// A device that can do the same, with the same name and numbers, so that the desktop treats it with the settings for this mouse.
@@ -272,15 +288,6 @@ impl Mouse {
         Ok([0, 1, 2, 3, 4, 5].map(|n| i32::from_ne_bytes([about[4 * n], about[4 * n + 1], about[4 * n + 2], about[4 * n + 3]])))
     }
 
-    /// Nobody waits for a button any more.
-    fn end(&mut self) {
-        self.give_back();
-        self.double = match std::mem::replace(&mut self.double, Double::None) {
-            Double::There(double, _) => double.end().map_or(Double::None, Double::Maker),
-            other => other,
-        };
-    }
-
     /// When the desktop knows the double, as far as there is one.
     fn ready(&self) -> Option<Instant> {
         if let Double::There(_, since) = &self.double { Some(*since + uinput::SETTLE) } else { None }
@@ -300,21 +307,31 @@ impl Mouse {
         }
         self.listen(true);
         for _ in 0..TRIES {
+            self.read_all();
+            let mut down = self.down();
+            if !down.contains(&button) {
+                self.listen(false);
+                return Ok(false);
+            }
+            down.retain(|one| *one != button);
+            // The kernel leaves out what it knows already, so it has to have the button for down again at once, or it would never tell that the user lets go.
+            // It keeps that to itself until the event is complete, and by then the mouse is ours
             let began = now();
-            let before = self.down().into_iter().filter(|one| *one != button).collect();
-            self.say(button, false)?;
+            (&self.file).write_all(&[uinput::event(EV_KEY, button, 0), uinput::event(EV_SYN, 0, 0), uinput::event(EV_KEY, button, 1)].concat())?;
             self.grab(true)?;
-            let came = self.read_all();
-            let of_button = |event: &&Event| event.kind == EV_KEY && event.code == button;
-            if came.iter().filter(of_button).any(|event| event.value == 0 && event.time < began) {
+            let time = now();
+            let came = self.read().unwrap_or_default();
+            let of_button: Vec<&Event> = came.iter().filter(|event| event.kind == EV_KEY && event.code == button).collect();
+            if of_button.iter().enumerate().any(|(n, event)| event.value == 0 && (n > 0 || event.time < began)) {
+                self.say(button, false)?;
                 self.grab(false)?;
                 self.listen(false);
                 return Ok(false);
             }
-            if came.iter().rfind(of_button).is_none_or(|event| event.value == 0) {
-                // the kernel leaves out what it knows already, so without this it would never tell that the user lets go
-                self.say(button, true)?;
-                self.taken = Some(Taken { before, ..Taken::default() });
+            if of_button.iter().all(|event| event.value == 0 || event.time > time) {
+                (&self.file).write_all(&uinput::event(EV_SYN, 0, 0))?;
+                self.taken = Some(Taken::new(down, &came, time));
+                came.into_iter().filter(|event| event.time > time).for_each(|event| self.hand_on(event, Some(button)));
                 // the mouse only tells of the axis that changes, and the double doesn't know where the other one is
                 for axis in &self.places {
                     self.part.extend(uinput::event(EV_ABS, *axis, self.place(*axis)?[0]));
@@ -365,18 +382,20 @@ impl Mouse {
     }
 
     /// Everything that has happened to the mouse.
-    fn hear(&mut self, events: Vec<Event>, button: u16, finger: &mut Finger) {
+    fn hear(&mut self, events: Vec<Event>, watch: &Watch, finger: &mut Finger) {
         for event in events {
             if event.kind == EV_SYN {
                 if event.code == DROPPED {
                     self.lost = true;
                     self.part.clear();
                 } else if std::mem::take(&mut self.lost) {
-                    self.look_again(button, finger);
+                    self.look_again(watch, finger);
+                    self.pass();
+                    break; // what else has come is older than that
                 }
                 self.pass();
             } else if !self.lost {
-                self.one(event, button, finger);
+                self.one(event, watch, finger);
             }
         }
         if self.taken.as_ref().is_some_and(Taken::is_over) && finger.is_up() {
@@ -384,27 +403,27 @@ impl Mouse {
         }
     }
 
-    fn one(&mut self, event: Event, button: u16, finger: &mut Finger) {
-        self.hand_on(event, finger.is_held().then_some(button));
-        if (event.kind, event.code) == (EV_KEY, button) {
+    fn one(&mut self, event: Event, watch: &Watch, finger: &mut Finger) {
+        self.hand_on(event, finger.is_held().then_some(watch.button));
+        if (event.kind, event.code) == (EV_KEY, watch.button) {
             match event.value {
                 0 => finger.let_go(),
-                1 => finger.press(Instant::now()),
+                1 => finger.press(Instant::now(), watch),
                 _ => {}
             }
         }
     }
 
     /// Some events are missing. Whatever was let go meanwhile has to be known.
-    fn look_again(&mut self, button: u16, finger: &mut Finger) {
+    fn look_again(&mut self, watch: &Watch, finger: &mut Finger) {
         let down = self.down();
-        let mut ours = vec![button];
+        let mut ours = vec![watch.button];
         if let Some(taken) = &mut self.taken {
             taken.echo = None;
             ours.extend(taken.before.iter().chain(&taken.since));
         }
         for code in ours.into_iter().filter(|code| !down.contains(code)) {
-            self.one(Event { time: Duration::ZERO, kind: EV_KEY, code, value: 0 }, button, finger);
+            self.one(Event { time: Duration::ZERO, kind: EV_KEY, code, value: 0 }, watch, finger);
         }
     }
 }
@@ -466,6 +485,11 @@ impl Drop for Mice {
 impl Work {
     /// Opens the mice that aren't open yet, as far as that is allowed. Says how many there are, and how many are open.
     fn open_more(&mut self) -> (usize, usize) {
+        // while nothing is listened for, nobody notices that one was unplugged, and another one may have its place by now
+        self.open.retain(Mouse::is_there);
+        if self.on.is_some() && self.on().is_none() {
+            self.forget();
+        }
         let mut there = 0;
         for one in devices::find(is_mouse) {
             if self.open.iter().any(|mouse| mouse.path == one.path) {
@@ -497,7 +521,7 @@ impl Work {
             return;
         }
         self.forget();
-        self.open.iter_mut().for_each(Mouse::end);
+        self.open.iter_mut().for_each(Mouse::give_back); // the doubles stay, or the desktop would need a moment to notice them each time
         if let Some(watch) = to {
             self.open.iter_mut().for_each(|mouse| mouse.begin(watch));
         }
@@ -575,7 +599,7 @@ impl Work {
         if self.on.is_some() && !its {
             return; // the same button of another mouse changes nothing, and that one isn't ours
         }
-        mouse.hear(events, watch.button, &mut self.finger);
+        mouse.hear(events, &watch, &mut self.finger);
         self.on = (!self.finger.is_up() || mouse.taken.is_some()).then(|| mouse.path.clone());
     }
 
@@ -628,6 +652,28 @@ mod tests {
         assert_eq!(taken.act(event(EV_KEY, LEFT, 0), None), Some(Act::Pass(EV_KEY, LEFT, 0)));
         taken.act(event(EV_KEY, RIGHT, 0), None);
         assert!(taken.is_over());
+    }
+
+    #[test]
+    fn what_happens_while_the_mouse_becomes_ours_is_not_missed() {
+        let at = |time, code, value| Event { time: Duration::from_micros(time), kind: EV_KEY, code, value };
+        // the desktop has heard the first three. Then the mouse is ours
+        let came = [at(1, LEFT, 0), at(2, RIGHT, 0), at(3, MIDDLE, 1), at(5, RIGHT, 1), at(6, MIDDLE, 0)];
+        let mut taken = Taken::new(vec![RIGHT], &came, Duration::from_micros(3));
+        assert_eq!(taken.before, [MIDDLE]);
+        assert_eq!(came[3..].iter().map(|event| taken.act(*event, Some(LEFT))).collect::<Vec<_>>(), [Some(Act::Pass(EV_KEY, RIGHT, 1)), Some(Act::Lift(MIDDLE))]);
+        assert_eq!(now().subsec_nanos() % 1000, 0);
+    }
+
+    #[test]
+    fn a_mouse_that_was_unplugged_is_forgotten() {
+        let (mut finger, said, _) = crate::finger::tests::finger();
+        finger.hold();
+        let gone = Mouse { path: "gone".into(), file: File::open("/dev/null").unwrap(), pad: true, double: Double::None, places: vec![], taken: None, part: vec![], lost: false };
+        let mut work = Work { open: vec![gone], on: Some("gone".into()), finger, watch: None };
+        let (there, open) = work.open_more();
+        assert!(open <= there && work.on.is_none() && work.open.iter().all(|mouse| mouse.path != "gone"));
+        assert_eq!(said.try_iter().collect::<Vec<_>>(), [true, false]);
     }
 
     #[test]

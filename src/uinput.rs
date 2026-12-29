@@ -120,11 +120,6 @@ impl Device {
     pub fn write(&self, data: &[u8]) -> std::io::Result<()> {
         (&self.0).write_all(data)
     }
-
-    /// Ends it, and gives back what it was made with, for another one.
-    pub fn end(self) -> std::io::Result<File> {
-        self.0.try_clone()
-    }
 }
 
 /// An event as the kernel wants it. It sets the time itself.

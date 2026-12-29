@@ -7,20 +7,20 @@ use std::time::{Duration, Instant};
 
 use crate::clicks::Ask;
 
-/// A press that is let go sooner stays an ordinary click.
-pub const LONG: Duration = Duration::from_millis(150);
-
 /// What is listened for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Watch {
     pub button: u16,
     /// The app clicks with this button too.
     pub hide: bool,
+    /// How long the button has to be down before the clicks begin. A press that is let go sooner stays an ordinary click.
+    pub delay: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Phase {
     Up,
+    /// It is down. At this time that becomes a press that is held.
     Down(Instant),
     /// It is held down, and the app clicks.
     Held,
@@ -41,9 +41,9 @@ impl Finger {
         Finger { phase: Phase::Up, ours, tell: Box::new(tell) }
     }
 
-    pub fn press(&mut self, now: Instant) {
+    pub fn press(&mut self, now: Instant, watch: &Watch) {
         if self.phase == Phase::Up {
-            self.phase = if (self.ours)() { Phase::Aside } else { Phase::Down(now) };
+            self.phase = if (self.ours)() { Phase::Aside } else { Phase::Down(now + watch.delay) };
         }
     }
 
@@ -60,7 +60,7 @@ impl Finger {
 
     /// When a press becomes one that is held.
     pub fn due(&self) -> Option<Instant> {
-        if let Phase::Down(then) = self.phase { Some(then + LONG) } else { None }
+        if let Phase::Down(due) = self.phase { Some(due) } else { None }
     }
 
     /// It is held down from now on.
@@ -100,20 +100,21 @@ pub mod tests {
     #[test]
     fn only_a_long_press_in_another_window_counts() {
         let ((mut finger, said, ours), now) = (finger(), Instant::now());
-        finger.press(now);
-        assert_eq!(finger.due(), Some(now + LONG));
+        let watch = Watch { button: 0x110, hide: true, delay: Duration::from_millis(50) };
+        finger.press(now, &watch);
+        assert_eq!(finger.due(), Some(now + watch.delay));
         finger.let_go();
         assert!(finger.due().is_none() && said.try_recv().is_err());
-        finger.press(now);
+        finger.press(now, &watch);
         finger.hold();
         assert!(finger.due().is_none() && finger.is_held());
-        finger.press(now); // the same button of another mouse
+        finger.press(now, &watch); // the same button of another mouse
         assert!(finger.is_held());
         finger.let_go();
         finger.let_go();
         assert_eq!(said.try_iter().collect::<Vec<_>>(), [true, false]);
         ours.store(true, SeqCst);
-        finger.press(now);
+        finger.press(now, &watch);
         assert!(finger.due().is_none() && !finger.is_up());
         finger.let_go();
         assert!(finger.is_up() && said.try_recv().is_err());
