@@ -180,6 +180,7 @@ impl Stage {
     }
 
     pub fn forget_notes(&self) {
+        pause(0.2); // a sound that has just begun is written down a moment later
         for name in [PLAYER, OPENER] {
             let _ = fs::remove_file(self.home.join(name));
         }

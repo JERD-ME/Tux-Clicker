@@ -10,12 +10,13 @@ An auto clicker for Linux desktops, on X11 and Wayland, in one file (an AppImage
 - Or it **holds them down**, one or several at once, such as to mine or to walk
 - Until you stop it, after a number of clicks, or after a time. It can also click in **bursts**, such as 10 times, then a pause of 5 seconds, and so on
 - Any key as the hotkey that starts and stops it, whichever window is in front. It is F6 until you choose another. If you like, it clicks only **while you hold the hotkey down**
+- Or it clicks only **while you hold down a mouse button**, the left one included. Let go, and it stops
 - **Profiles** keep your choices under a name, such as one for each game. Each one can have a hotkey of its own
 - A test pad that counts what arrives
 - It never clicks on its own window, except on the test pad
 - In English, Deutsch, Español, Français and Português (Brasil)
 
-**This is version 1.1.**
+**This is version 1.1.1.**
 
 ![The page Clicker, with everything that can be chosen for the clicks](assets/window.png)
 
@@ -79,6 +80,20 @@ The app listens on several ways at once, and a press counts once on however many
 
 The page Clicker shows below the hotkey which ways are listening, and which one heard it last.
 
+## Clicks only while a mouse button is held down
+
+Choose "Only while I hold down a mouse button" under "When" on the page Clicker, and which button: left, middle, right, back or forward. Start or the hotkey switches this on and off. While it is on:
+
+- Hold the button down in any window, and the clicks go on until you let go of it. The time between two clicks, the number of times and all else on the page count for each hold.
+- A press that is shorter than 0.15 seconds stays an ordinary click.
+- In the window of the app, the button does what it always does, except on the test pad. So you can always press Stop.
+- If the app clicks with the same button that you hold, nothing can be dragged with it in other windows. Moving the mouse, the wheel and the other buttons work as always.
+- If it presses something else, the program below the pointer gets your press as well.
+
+On X11 this works at once. No Wayland desktop tells a program about a held button, so there the app has to read the mouse itself, which needs your password once each time the app is opened. It looks only at the chosen button and keeps nothing.
+
+Desktops count a button that you hold and that the app clicks as one button that stays down, so none of the clicks would arrive. For as long as you hold it, the app therefore takes the mouse for itself and hands everything else on. When you let go, or the app ends for whatever reason, the desktop has the mouse back. On a touchpad, the pointer stays where it is while the button is held.
+
 ## Clicks only while the hotkey is held down
 
 For this the app has to hear when you let go of the key. It does on X11, on KDE Plasma 6, on GNOME, and wherever it reads the keyboards themselves. A shortcut of your own for `--toggle` can't tell it. KDE Plasma says that some key was let go, but not which one:
@@ -86,7 +101,7 @@ For this the app has to hear when you let go of the key. It does on X11, on KDE 
 - If you let go of another key while you hold the hotkey, such as one to walk with, the clicks end.
 - The app can't press keys this way, only mouse buttons, because KDE would take its keys for the hotkey.
 
-"Read the keyboard too" on the page Clicker avoids both. It needs your password each time the app is opened. The page says so where it matters.
+"Read the keyboard too" on the page Clicker avoids both. It needs your password each time the app is opened. The app says so at the top as soon as you choose this on KDE.
 
 ## Profiles
 
@@ -111,11 +126,12 @@ The hotkeys of profiles work at once on X11 and KDE Plasma. On other desktops th
 | Sway, labwc and others built on wlroots | At once, with a virtual pointer | With your password, or your own shortcuts for `--toggle` and `--profile NAME` |
 | Other Wayland desktops, and older GNOME and KDE | With your password: a virtual mouse in the kernel | With your password, or your own shortcuts for `--toggle` and `--profile NAME` |
 
-- **With your password** means the administrator's password, each time the app is opened. The app then opens `/dev/uinput` or the keyboards, and gives the permission back at once. It reads the keyboards only to look for the hotkey, and keeps nothing.
+- **With your password** means the administrator's password, each time the app is opened. The app then opens `/dev/uinput`, the keyboards or the mice, whichever it needs, and gives the permission back at once. It reads the keyboards only to look for the hotkey, the mice only for the button that you hold, and keeps nothing.
 - **Keys** go to the window that is in front, clicks to the one below the pointer.
 - **Ctrl, Shift, Alt or Super alone** as the hotkey needs your password on GNOME and KDE. Their own way doesn't take one.
 - **A sequence:** each one is let go before the next is pressed. A time is from one press to the next, and each press counts as one. The hotkey can't be a part of it.
 - **What is held down** is let go when you stop, when its time is over, when the app ends, and while you use the window of the app.
+- **While a mouse button is held** works at once on X11, and with your password on every Wayland desktop.
 - **A letter as a hotkey** can't be typed in other programs while the app is open. The app says so when you choose one.
 - **A fixed spot** on the screen only works on X11. Wayland tells no program where the pointer is.
 - **Your own shortcut:** every desktop can start the AppImage with `--toggle` through a key. The page System shows the whole command. `--start`, `--stop` and `--profile NAME` are there too. The window has to be open.

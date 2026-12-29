@@ -153,12 +153,15 @@ pub enum Msg {
     Done(Box<dyn FnOnce(&mut crate::control::Control) + Send>),
     /// The hotkey was heard on this way. true: as the first one, so this is a new press.
     Pressed(crate::system::Way, bool),
-    /// For clicks that go on only while the hotkey is held down: it is down now, or it was let go.
+    /// For clicks that go on only while the hotkey or a mouse button is held down: it is down now, or it was let go.
     Held(bool),
+    /// The mouse button that is held can't be used.
+    ButtonFailed(Trouble),
     /// The hotkey of the profile with this number was pressed.
     Switch(u32),
     /// The way to listen with this number came to its end.
     KeyLost(u64),
+    /// The keys, keyboards or mice that are listened to aren't the same any more.
     KeyChanged,
     /// The run with this number is over, with an error or nothing.
     Over(u64, Words),

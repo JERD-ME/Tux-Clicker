@@ -9,46 +9,32 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use rustix::fs::{Access, access, inotify};
+use rustix::fs::{Access, inotify};
 
 use crate::base::{Bell, Res, failed, hold, wait_for};
 use crate::codes::Mods;
+use crate::devices::{self, Has};
 use crate::hotkey::{Stroke, Wanted};
 
-const LIST: &str = "/proc/bus/input/devices";
 const USUAL: [usize; 4] = [30, 44, 28, 57]; // A, Z, Enter, Space: what has all of these is a keyboard to type on
 const EVENT: usize = 24;
 const DROPPED: u16 = 3; // what the kernel says when more came than it could keep for us
 const FOLDER: &str = "/dev/input";
-const SETTLE: Duration = Duration::from_secs(1); // after which the system has set who may read a new keyboard
+pub const SETTLE: Duration = Duration::from_secs(1); // after which the system has set who may read a new keyboard
 
-fn find_in(list: &str) -> Vec<String> {
-    let mut found = vec![];
-    for block in list.split("\n\n") {
-        let line = |start: &str| block.lines().find_map(|l| l.strip_prefix(start));
-        let event = line("H: Handlers=").and_then(|all| all.split_whitespace().find(|h| h.strip_prefix("event").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))));
-        // the last number holds the keys 0 to 63, the one before it 64 to 127, and so on
-        let bits: Vec<u64> = line("B: KEY=").unwrap_or("").split_whitespace().rev().map(|n| u64::from_str_radix(n, 16).unwrap_or(0)).collect();
-        let has = |key: usize| bits.get(key / 64).is_some_and(|part| part >> (key % 64) & 1 == 1);
-        if let Some(event) = event
-            && USUAL.into_iter().all(has)
-            && !block.contains("Tux Clicker")
-        {
-            found.push(format!("/dev/input/{event}"));
-        }
-    }
-    found
+fn is_keyboard(has: &dyn Fn(Has, usize) -> bool) -> bool {
+    USUAL.into_iter().all(|key| has(Has::Key, key))
 }
 
 /// The device files of all keyboards.
 pub fn find() -> Vec<String> {
-    std::fs::read(LIST).map(|list| find_in(&String::from_utf8_lossy(&list))).unwrap_or_default()
+    devices::find(is_keyboard).into_iter().map(|one| one.path).collect()
 }
 
 /// How many keyboards there are, and how many of them the user may read. A gaming mouse counts as a keyboard as well, and some systems open that one alone.
 pub fn count() -> (usize, usize) {
     let found = find();
-    (found.len(), found.iter().filter(|path| access(path.as_str(), Access::READ_OK).is_ok()).count())
+    (found.len(), found.iter().filter(|path| devices::open_for(path, Access::READ_OK)).count())
 }
 
 /// Whether the user may read all of them. With one missing, it could be the one that they type on.
@@ -87,8 +73,8 @@ fn open_more(open: &mut Vec<Keyboard>) -> (usize, usize) {
     (found.len(), open.len())
 }
 
-/// Something to read as soon as a keyboard comes or goes.
-fn watch() -> Res<OwnedFd> {
+/// Something to read as soon as a keyboard or a mouse comes or goes.
+pub fn watch() -> Res<OwnedFd> {
     let watch = inotify::init(inotify::CreateFlags::CLOEXEC | inotify::CreateFlags::NONBLOCK)?;
     inotify::add_watch(&watch, FOLDER, inotify::WatchFlags::CREATE | inotify::WatchFlags::DELETE | inotify::WatchFlags::ATTRIB)?;
     Ok(watch)
@@ -220,11 +206,7 @@ mod tests {
 
     #[test]
     fn only_keyboards_to_type_on_are_found() {
-        let list = "I: Bus=0019\nN: Name=\"Power Button\"\nH: Handlers=kbd event0 \nB: EV=3\nB: KEY=10000000000000 0\n\n\
-                    I: Bus=0011\nN: Name=\"AT Translated Set 2 keyboard\"\nH: Handlers=sysrq kbd event3 leds \nB: EV=120013\nB: KEY=402000000 3803078f800d001 feffffdfffefffff fffffffffffffffe\n\n\
-                    I: Bus=0006\nN: Name=\"Tux Clicker keyboard\"\nH: Handlers=sysrq kbd event9 \nB: EV=3\nB: KEY=ffffffffffffff ffffffffffffffff ffffffffffffffff fffffffffffffffe\n\n\
-                    N: Name=\"Mouse\"\nH: Handlers=mouse0 event4 \nB: EV=17\nB: KEY=1f0000 0 0 0 0\n";
-        assert_eq!(find_in(list), ["/dev/input/event3"]);
+        assert_eq!(devices::example(is_keyboard).into_iter().map(|one| one.path).collect::<Vec<_>>(), ["/dev/input/event3"]);
     }
 
     #[test]

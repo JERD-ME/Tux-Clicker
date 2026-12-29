@@ -353,7 +353,7 @@ impl App {
             }
             return;
         }
-        let asked = !self.control.running() && self.dialog.as_ref().is_some_and(Dialog::is_question);
+        let asked = !self.control.is_on() && self.dialog.as_ref().is_some_and(Dialog::is_question);
         if key.code == self.control.hotkey.code && !key.down {
             self.let_go_here();
         }

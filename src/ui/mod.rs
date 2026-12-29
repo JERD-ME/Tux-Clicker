@@ -93,8 +93,10 @@ pub enum Id {
     SpotY,
     Pick,
     ChangeKey,
-    /// Whether the clicks go on only while the hotkey is held down.
-    WhileDown(bool),
+    /// How long the clicks go on: until they are stopped, or only while the hotkey (1) or a mouse button (2) is held down.
+    When(u8),
+    /// That mouse button.
+    HoldButton(u16),
     Games,
     // the page Test pad
     Pad,
@@ -167,7 +169,8 @@ impl Id {
             Id::Language(_) => 8,
             Id::Own(_) => 9,
             Id::Profile(_) => 10,
-            Id::WhileDown(_) => 11,
+            Id::When(_) => 11,
+            Id::HoldButton(_) => 12,
             _ => return None,
         })
     }

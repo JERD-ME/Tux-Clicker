@@ -88,8 +88,16 @@ msgid "Set-up is needed first."
 msgstr "Primeiro é preciso configurar."
 
 #: src/control.rs
+msgid "No way to click was found on this system. The page System says more."
+msgstr "Nenhuma forma de clicar foi encontrada neste sistema. A página Sistema diz mais."
+
+#: src/control.rs
 msgid "Keyboard ({heard} of {there})"
 msgstr "Teclado ({heard} de {there})"
+
+#: src/control.rs
+msgid "The X server is gone."
+msgstr "O servidor X sumiu."
 
 #: src/control.rs
 msgid "{way}: this can press mouse buttons here, but no keys."
@@ -98,6 +106,10 @@ msgstr "{way}: aqui isto pode apertar botões do mouse, mas não teclas."
 #: src/control.rs
 msgid "This system couldn't be looked at."
 msgstr "Não foi possível examinar este sistema."
+
+#: src/control.rs
+msgid "The mouse button that you hold can't be used here: {e}"
+msgstr "O botão do mouse que você segura não pode ser usado aqui: {e}"
 
 #: src/control.rs
 msgid "the clicks and the hotkey"
@@ -138,10 +150,6 @@ msgstr "A configuração parou por uma falha."
 #: src/control.rs
 msgid "The keyboard was unplugged, or the desktop took the hotkey back."
 msgstr "O teclado foi desconectado, ou a área de trabalho retirou a tecla de atalho."
-
-#: src/control.rs
-msgid "No way to click was found on this system. The page System says more."
-msgstr "Nenhuma forma de clicar foi encontrada neste sistema. A página Sistema diz mais."
 
 #: src/control.rs
 msgid "Clicking at a fixed spot takes the pointer away from you, so it needs a working hotkey to stop it."
@@ -426,6 +434,18 @@ msgstr "O Tux Clicker não consegue abrir a janela: {e}"
 #: src/menu_entry.rs
 msgid "Only the AppImage can be added to the menu."
 msgstr "Somente a AppImage pode ser adicionada ao menu."
+
+#: src/mice.rs
+msgid "What would move the pointer meanwhile couldn't be made."
+msgstr "Não foi possível criar o que moveria o ponteiro enquanto isso."
+
+#: src/mice.rs
+msgid "It says all the time that the button is down."
+msgstr "Ele diz o tempo todo que o botão está pressionado."
+
+#: src/mice.rs
+msgid "No mouse could be read."
+msgstr "Nenhum mouse pôde ser lido."
 
 #: src/portal.rs
 msgid "The answer to the desktop's question was no."
@@ -796,6 +816,10 @@ msgid "Clicking"
 msgstr "Clicando"
 
 #: src/ui/pages.rs
+msgid "Switched on"
+msgstr "Ligado"
+
+#: src/ui/pages.rs
 msgid "Looking"
 msgstr "Procurando"
 
@@ -856,6 +880,18 @@ msgid "{key} doesn't start and stop the clicks in other windows yet."
 msgstr "{key} ainda não inicia nem para os cliques em outras janelas."
 
 #: src/ui/pages.rs
+msgid "A mouse was plugged in that the app can't read yet. Press Stop and then Start, and the system asks for your password once more."
+msgstr "Foi conectado um mouse que o aplicativo ainda não pode ler. Pressione Parar e depois Iniciar, e o sistema pedirá a sua senha mais uma vez."
+
+#: src/ui/pages.rs
+msgid "KDE Plasma doesn't tell reliably when {key} is let go: any other key that you let go ends the clicks as well. The app can read the keyboard itself, with your password."
+msgstr "O KDE Plasma não informa com segurança quando {key} é solta: qualquer outra tecla que você solte também encerra os cliques. O aplicativo pode ler o teclado por conta própria, com a sua senha."
+
+#: src/ui/pages.rs
+msgid "Set up"
+msgstr "Configurar"
+
+#: src/ui/pages.rs
 msgid "To stop, go to this window and press Stop."
 msgstr "Para parar, vá a esta janela e clique em Parar."
 
@@ -868,10 +904,6 @@ msgid "Use my password instead"
 msgstr "Usar minha senha"
 
 #: src/ui/pages.rs
-msgid "Set up"
-msgstr "Configurar"
-
-#: src/ui/pages.rs
 msgid "Stop"
 msgstr "Parar"
 
@@ -882,6 +914,10 @@ msgstr "Iniciar"
 #: src/ui/pages.rs
 msgid "Point at the spot. It is taken in {n} s."
 msgstr "Aponte para o ponto. Ele é registrado em {n} s."
+
+#: src/ui/pages.rs
+msgid "{button}: hold it down in another window."
+msgstr "{button}: segure em outra janela."
 
 #: src/ui/pages.rs
 msgid "{n} press made."
@@ -954,6 +990,10 @@ msgstr "{made}, {n} por segundo"
 #: src/ui/pages.rs
 msgid "What to press"
 msgstr "O que apertar"
+
+#: src/ui/pages.rs
+msgid "When"
+msgstr "Quando"
 
 #: src/ui/pages.rs
 msgid "How long"
@@ -1180,6 +1220,46 @@ msgid "times for"
 msgstr "vezes por"
 
 #: src/ui/pages.rs
+msgid "From Start or the hotkey on, until I stop it"
+msgstr "A partir de Iniciar ou do atalho, até eu parar"
+
+#: src/ui/pages.rs
+msgid "Only while I hold down the hotkey"
+msgstr "Só enquanto eu seguro o atalho"
+
+#: src/ui/pages.rs
+msgid "Only while I hold down a mouse button"
+msgstr "Só enquanto eu seguro um botão do mouse"
+
+#: src/ui/pages.rs
+msgid "Start or {key} switches this on and off. While it is on, hold the button down in any window to click. A short press stays an ordinary click."
+msgstr "Iniciar ou {key} liga e desliga isto. Enquanto está ligado, segure o botão em qualquer janela para clicar. Um toque curto continua sendo um clique comum."
+
+#: src/ui/pages.rs
+msgid "Nothing can be dragged with this button meanwhile, except in this window."
+msgstr "Enquanto isso, nada pode ser arrastado com este botão, exceto nesta janela."
+
+#: src/ui/pages.rs
+msgid "The program below the pointer gets the press as well."
+msgstr "O programa sob o ponteiro também recebe o toque."
+
+#: src/ui/pages.rs
+msgid "The app has to read your mouse for this. With each start of the app, the system asks once for your password."
+msgstr "Para isto, o aplicativo precisa ler o seu mouse. A cada início do aplicativo, o sistema pede a sua senha uma vez."
+
+#: src/ui/pages.rs
+msgid "It can't work here so far: the app has to read your mouse for this, and this system has no pkexec, the program that asks for the password."
+msgstr "Por enquanto não pode funcionar aqui: o aplicativo precisa ler o seu mouse para isto, e este sistema não tem o pkexec, o programa que pede a senha."
+
+#: src/ui/pages.rs
+msgid "Read the keyboard too"
+msgstr "Ler também o teclado"
+
+#: src/ui/pages.rs
+msgid "Some windows keep every key for themselves. This hears the hotkey even there, and asks for your password."
+msgstr "Algumas janelas ficam com todas as teclas. Isto ouve a tecla de atalho mesmo ali, e pede sua senha."
+
+#: src/ui/pages.rs
 msgid "only works in this window so far."
 msgstr "por enquanto só funciona nesta janela."
 
@@ -1192,14 +1272,6 @@ msgid "starts and stops, whichever window is in front."
 msgstr "inicia e para, seja qual for a janela na frente."
 
 #: src/ui/pages.rs
-msgid "Press it to start, and once more to stop"
-msgstr "Apertar para iniciar, e mais uma vez para parar"
-
-#: src/ui/pages.rs
-msgid "Clicks only while it is held down"
-msgstr "Clica só enquanto ela é mantida apertada"
-
-#: src/ui/pages.rs
 msgid "Heard last: {way}."
 msgstr "Ouvida por último: {way}."
 
@@ -1210,14 +1282,6 @@ msgstr "Ainda não foi ouvida. Para testar, aperte {key} em outra janela."
 #: src/ui/pages.rs
 msgid "Listening: {ways}."
 msgstr "Escutando: {ways}."
-
-#: src/ui/pages.rs
-msgid "Read the keyboard too"
-msgstr "Ler também o teclado"
-
-#: src/ui/pages.rs
-msgid "Some windows keep every key for themselves. This hears the hotkey even there, and asks for your password."
-msgstr "Algumas janelas ficam com todas as teclas. Isto ouve a tecla de atalho mesmo ali, e pede sua senha."
 
 #: src/ui/pages.rs
 msgid "It also works in windows that keep every key for themselves."
@@ -1758,3 +1822,11 @@ msgstr "Outro programa já usa esta tecla. Escolha outra."
 #: src/x11.rs
 msgid "This X server is too old to listen for a key in passing."
 msgstr "Este servidor X é antigo demais para escutar uma tecla de passagem."
+
+#: src/x11_mice.rs
+msgid "This X server is too old to tell when a mouse button is held down."
+msgstr "Este servidor X é antigo demais para informar quando um botão do mouse é segurado."
+
+#: src/x11_mice.rs
+msgid "Another program keeps the mouse for itself."
+msgstr "Outro programa fica com o mouse só para si."

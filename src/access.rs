@@ -1,4 +1,5 @@
-//! One password, for what the system lets only the administrator open: the virtual mouse, and the keyboards for the hotkey.
+//! One password, for what the system lets only the administrator open: the virtual mouse, the keyboards for the hotkey, and the mice for a
+//! button that is held down.
 //!
 //! The files are lent, not given away: a small script makes them ours, we open them, and it gives them back at once. What is open stays open until
 //! the app ends. Nothing on the system is changed for longer than that moment, and nothing of this app runs as the administrator.

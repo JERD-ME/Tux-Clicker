@@ -19,10 +19,11 @@ use super::theme::{Ink, Theme};
 use super::window::Window;
 use crate::base::{Msg, Post, Res, Trouble, hold};
 use crate::clicks::{How, Plan};
-use crate::codes::Mods;
+use crate::codes::{EXTRA, LEFT, MIDDLE, Mods, RIGHT, SIDE};
 use crate::control::{Control, Switching};
 use crate::desk;
-use crate::hotkey::{Hotkey, Press};
+use crate::finger::LONG;
+use crate::hotkey::{Hold, Hotkey, Press};
 use crate::menu_entry::Entry;
 use crate::settings::{Kept, SharedKept};
 use crate::sounds::{self, Sound};
@@ -37,8 +38,12 @@ const TICK: Duration = Duration::from_millis(100);
 const BEAT: Duration = Duration::from_millis(60); // between Tux's flipper up and down
 const HEARING: Duration = Duration::from_millis(250); // so long after a key came to our window, the desktop must have told us of it too
 const SAME: Duration = Duration::from_millis(1000);
+const LET_GO: f64 = 0.02; // seconds in which every program has noticed that a button was let go
 const COPIED: Duration = Duration::from_secs(2); // so long a button says that it has copied something
 const LOOK_AGAIN: Duration = Duration::from_secs(3600); // between two looks whether a day has gone by
+
+/// The mouse buttons that can be held down for the clicks. Others would have no name that people know.
+pub const HOLD: [u16; 5] = [LEFT, MIDDLE, RIGHT, SIDE, EXTRA];
 
 const FARTHEST: u32 = i16::MAX as u32; // pixels that X11 can count
 
@@ -101,10 +106,15 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Whether the pointer is over this app itself, but not where it wants clicks.
+    fn over_ours(&self) -> bool {
+        self.under.load(SeqCst) && !self.on_pad.load(SeqCst)
+    }
+
     /// Whether a click or a key would hit this app itself.
     fn blocked(&self) -> bool {
         let key = self.keys.load(SeqCst) && self.active.load(SeqCst) && !self.pad_active.load(SeqCst);
-        key || self.buttons.load(SeqCst) && self.under.load(SeqCst) && !self.on_pad.load(SeqCst)
+        key || self.buttons.load(SeqCst) && self.over_ours()
     }
 
     /// While the test pad is clicked as fast as possible: whether the window has yet to work through the last burst.
@@ -147,6 +157,8 @@ pub struct App {
     pub ends: Ends,
     pub rests: bool,
     pub place: bool,
+    /// The mouse button to hold down for the clicks, if they go with one.
+    pub hold_button: u16,
 
     // what goes on
     pub can_sound: bool,
@@ -223,7 +235,11 @@ impl App {
             let (shared, post) = (shared.clone(), post.clone());
             Arc::new(move || shared.behind(&post))
         };
-        let control = Control::new(post.clone(), blocked, behind);
+        let ours = {
+            let shared = shared.clone();
+            Arc::new(move || shared.over_ours())
+        };
+        let control = Control::new(post.clone(), blocked, behind, ours);
         let now = Instant::now();
         let mut app = App {
             window,
@@ -242,6 +258,7 @@ impl App {
             ends: Ends::Never,
             rests: false,
             place: false,
+            hold_button: LEFT,
             can_sound: sounds::possible(),
             going: false,
             asked: now,
@@ -321,11 +338,21 @@ impl App {
         self.how = if on("held") { How::Held } else if on("double") { How::Twice } else { How::Once };
         self.ends = [Ends::Never, Ends::Count, Ends::Time].into_iter().find(|one| *one as i64 == kept.number("ends", 0)).unwrap_or_default();
         (self.flat_out, self.rests, self.place) = (on("flat-out"), on("rests"), on("place"));
-        let while_down = on("while-down");
+        self.hold_button = HOLD.into_iter().find(|code| i64::from(*code) == kept.number("hold-button", 0)).unwrap_or(LEFT);
+        let when = kept.number("while-down", 0) as u8;
         drop(kept);
-        self.control.set_while_down(while_down);
+        self.set_when(when);
         self.read_waits();
         self.tell_switches();
+    }
+
+    /// How long the clicks go on, see Id::When.
+    fn set_when(&mut self, when: u8) {
+        self.control.set_hold(match when {
+            1 => Hold::Key,
+            2 => Hold::Button(self.hold_button),
+            _ => Hold::Never,
+        });
     }
 
     /// Makes a field for the time of each step.
@@ -399,8 +426,14 @@ impl App {
             kept.set(name, self.number(id));
         }
         self.slots.save(&mut kept);
-        let while_down = self.control.while_down();
-        for (name, on) in [("double", self.how == How::Twice), ("held", self.how == How::Held), ("rests", self.rests), ("place", self.place), ("flat-out", self.flat_out), ("while-down", while_down)] {
+        let when = match self.control.hold() {
+            Hold::Never => 0,
+            Hold::Key => 1,
+            Hold::Button(_) => 2,
+        };
+        kept.set("while-down", when);
+        kept.set("hold-button", self.hold_button);
+        for (name, on) in [("double", self.how == How::Twice), ("held", self.how == How::Held), ("rests", self.rests), ("place", self.place), ("flat-out", self.flat_out)] {
             kept.set(name, on as u8);
         }
         kept.set("ends", self.ends as u8);
@@ -429,14 +462,14 @@ impl App {
         }
     }
 
-    /// while_down: only as long as the hotkey is held down.
+    /// while_down: only as long as the hotkey or the mouse button is held down.
     fn begin(&mut self, delay: f64, while_down: bool) {
         if let Some(why) = self.missing() {
             self.control.failures.push(why.into());
         } else {
             self.seen.clear();
             self.speed = 0.0;
-            self.quiet = while_down;
+            self.quiet = while_down && !self.control.armed();
             self.control.start(self.plan(delay), while_down);
         }
         self.dirty = true;
@@ -444,11 +477,18 @@ impl App {
 
     /// called: another start of the app wants it, such as one by a key of the user's desktop.
     pub fn toggle(&mut self, delay: f64, called: bool) {
-        if self.control.running() {
+        self.dirty = true;
+        if self.control.is_on() {
             self.control.stop();
-            self.dirty = true;
+            return;
+        }
+        self.control.called = called;
+        if let Hold::Button(_) = self.control.hold() {
+            match self.missing() {
+                Some(why) => self.control.failures.push(why.into()),
+                None => self.control.arm(),
+            }
         } else {
-            self.control.called = called;
             self.begin(delay, false);
         }
     }
@@ -554,7 +594,8 @@ impl App {
                 }
             }
             Msg::Held(true) => self.begin_held(),
-            Msg::Held(false) => self.control.stop(),
+            Msg::Held(false) => self.control.end_clicks(),
+            Msg::ButtonFailed(e) => self.control.button_failed(e),
             Msg::Switch(number) => self.switched(number),
             Msg::KeyLost(id) => self.control.key_gone(id),
             Msg::Over(id, error) => self.control.run_over(id, error),
@@ -566,7 +607,7 @@ impl App {
                         Some(number) => self.change_to(number),
                         None => heard = false,
                     },
-                    _ if wish == "toggle" || (wish == "start") != self.control.running() => self.toggle(0.0, true),
+                    _ if wish == "toggle" || (wish == "start") != self.control.is_on() => self.toggle(0.0, true),
                     _ => {}
                 }
                 let _ = done.send(heard);
@@ -617,14 +658,18 @@ impl App {
     }
 
     fn start_or_stop(&mut self) {
-        if self.control.running() || !self.answered_by_hotkey() {
+        if self.control.is_on() || !self.answered_by_hotkey() {
             self.toggle(0.0, false);
         }
         self.dirty = true;
     }
 
-    /// The hotkey is held down, and the clicks go on as long as it is.
+    /// The hotkey or the mouse button is held down, and the clicks go on as long as it is.
     fn begin_held(&mut self) {
+        if self.control.armed() {
+            let first = if self.flat_out || self.how() == How::Held { 0.0 } else { self.interval() - LONG.as_secs_f64() };
+            return self.begin(if self.control.hides() { first.max(LET_GO) } else { 0.0 }, true); // what the user pressed was the first click
+        }
         if !self.control.running() && !self.types_hotkey() && !self.answered_by_hotkey() {
             self.begin(0.0, true);
         }
@@ -643,7 +688,7 @@ impl App {
 
     /// Whether the user types a name just now, and this key is a letter for it.
     pub fn types(&self, key: &Hotkey) -> bool {
-        matches!(self.dialog, Some(Dialog::Name(..))) && self.hands.active && self.hands.focus == Some(Id::Name) && !self.control.running() && letter(key).is_some()
+        matches!(self.dialog, Some(Dialog::Name(..))) && self.hands.active && self.hands.focus == Some(Id::Name) && !self.control.is_on() && letter(key).is_some()
     }
 
     pub fn types_hotkey(&self) -> bool {
@@ -825,7 +870,9 @@ impl App {
             self.dirty |= down != self.down;
             self.down = down;
         }
-        let going = self.control.run.as_ref().is_some_and(|run| run.at.waiting() <= 0.0);
+        // with a mouse button, the sounds are for when that is switched on and off
+        let going = self.control.armed() || self.control.run.as_ref().is_some_and(|run| run.at.waiting() <= 0.0);
+        self.quiet &= !self.control.armed();
         if going != self.going {
             self.going = going;
             // what went wrong has a sound of its own
@@ -967,7 +1014,11 @@ impl App {
             Id::How(how) => self.how = how,
             Id::Ends(ends) => self.ends = ends,
             Id::Rests => self.rests = !self.rests,
-            Id::WhileDown(on) => self.control.set_while_down(on),
+            Id::When(when) => self.set_when(when),
+            Id::HoldButton(code) => {
+                self.hold_button = code;
+                self.set_when(2);
+            }
             Id::Place(on) => self.place = on,
             Id::Pick => self.picking = 30,
             Id::ChangeKey => self.put_in_front(Dialog::hotkey(), None),
@@ -1054,7 +1105,7 @@ impl App {
             _ => {}
         }
         match id {
-            Id::FlatOut | Id::Button(_) | Id::Sequence | Id::StepUp(_) | Id::StepOut(_) | Id::How(_) | Id::Ends(_) | Id::Rests | Id::Place(_) | Id::WhileDown(_) => self.recount(),
+            Id::FlatOut | Id::Button(_) | Id::Sequence | Id::StepUp(_) | Id::StepOut(_) | Id::How(_) | Id::Ends(_) | Id::Rests | Id::Place(_) | Id::When(_) | Id::HoldButton(_) => self.recount(),
             Id::Language(_) | Id::Size(_) | Id::Sounds => {
                 self.theme.save();
                 self.whole = true;
@@ -1095,9 +1146,7 @@ impl App {
             self.carried = say!("The settings of now couldn't be saved, so nothing was changed: {e}", e = e);
             return;
         }
-        if self.control.running() {
-            self.control.stop();
-        }
+        self.control.stop();
         let save = |kept: &SharedKept| hold(kept).save();
         chosen.apply(&mut hold(&self.theme.kept), &mut hold(&self.control.kept));
         save(&self.theme.kept);

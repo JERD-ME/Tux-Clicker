@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::base::{Res, failed, unhindered};
-use crate::{access, kde, keyboards, portal, uinput, wlr, x11};
+use crate::{access, kde, keyboards, mice, portal, uinput, wlr, x11};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Way {
@@ -175,6 +175,8 @@ impl System {
         lines.push(format!("/dev/uinput: {uinput}"));
         let (there, open) = keyboards::count();
         lines.push(format!("Keyboards: {there} found, {open} open to you"));
+        let (there, open) = mice::count();
+        lines.push(format!("Mice:      {there} found, {open} open to you"));
         lines.join("\n")
     }
 }
