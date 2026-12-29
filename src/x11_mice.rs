@@ -50,8 +50,9 @@ struct Work {
     x: RustConnection,
     root: Window,
     size: [f64; 2],
+    watch: Watch,
+    /// The one to listen for, as X11 counts.
     button: u8,
-    hide: bool,
     finger: Finger,
     /// The mouse on which the finger is.
     on: Option<u16>,
@@ -87,7 +88,7 @@ impl Button {
             return failed("This X server is too old to tell when a mouse button is held down.");
         }
         let about = x.get_geometry(root)?.reply()?;
-        let work = Work { x, root, size: [about.width.into(), about.height.into()], button: x_button(watch.button), hide: watch.hide, finger, on: None, taken: None, known: vec![] };
+        let work = Work { x, root, size: [about.width.into(), about.height.into()], button: x_button(watch.button), watch, finger, on: None, taken: None, known: vec![] };
         work.listen(false)?;
         let bell = Arc::new(Bell::new()?);
         let end = bell.clone();
@@ -168,7 +169,7 @@ impl Work {
                 let button = e.detail as u8;
                 if button == self.button && self.on.is_none_or(|on| on == e.deviceid) {
                     self.on = Some(e.deviceid);
-                    self.finger.press(Instant::now());
+                    self.finger.press(Instant::now(), &self.watch);
                 }
                 if self.is_taken(e.deviceid) && !(button == self.button && self.finger.is_held()) {
                     self.fake(BUTTON_PRESS, button)?;
@@ -241,7 +242,7 @@ impl Work {
             self.finger.leave();
             return Ok(());
         }
-        let Some(device) = self.on.filter(|_| self.hide) else {
+        let Some(device) = self.on.filter(|_| self.watch.hide) else {
             self.finger.hold();
             return Ok(());
         };

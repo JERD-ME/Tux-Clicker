@@ -255,6 +255,8 @@ pub struct Control {
     /// None while it is looked at.
     pub system: Option<System>,
     mouse: Option<(Way, SharedMouse)>,
+    /// The shortest time between two clicks that arrives complete that way, in seconds.
+    pub fastest: f64,
     /// The main way to listen for the hotkey.
     key: Option<Key>,
     /// What listens in addition, all at once. A single way that fails without a word would leave the hotkey dead.
@@ -299,6 +301,8 @@ pub struct Control {
     /// What gets pressed, keys or mouse buttons, and how.
     pub output: Turns,
     pub how: How,
+    /// How long a mouse button has to be held down before the clicks begin.
+    pub hold_delay: Duration,
     pub run: Option<Run>,
     /// The run was wanted from outside, such as by a key of the user's desktop for --toggle. That can end it, too.
     pub called: bool,
@@ -589,6 +593,7 @@ impl Control {
             kept,
             system: None,
             mouse: None,
+            fastest: 0.001,
             key: None,
             more: vec![],
             switching: vec![],
@@ -614,6 +619,7 @@ impl Control {
             armed: None,
             output: Turns::new(vec![]),
             how: How::Once,
+            hold_delay: Duration::ZERO,
             run: None,
             called: false,
             last: 0,
@@ -844,9 +850,9 @@ impl Control {
         self.armed.is_some()
     }
 
-    /// Whether the button that is held is hidden from the desktop, because the app clicks with the same one. The press of the user is the first click then.
-    pub fn hides(&self) -> bool {
-        self.armed.is_some_and(|watch| watch.hide)
+    /// Where the app clicks with the button that is held, the press of the user is the first click. This is how many seconds that lasts.
+    pub fn first_click(&self) -> Option<f64> {
+        self.armed.filter(|watch| watch.hide).map(|watch| watch.delay.as_secs_f64())
     }
 
     /// Whether something goes on, or begins as soon as the mouse button is held down.
@@ -874,7 +880,7 @@ impl Control {
             self.failures.push(NO_WAY.into());
             return;
         }
-        let watch = Watch { button, hide: self.output.all().any(|code| code == button) };
+        let watch = Watch { button, hide: self.output.all().any(|code| code == button), delay: self.hold_delay };
         let wayland = self.system.as_ref().is_some_and(|s| s.wayland);
         let missing = wayland && !matches!(&self.button, Some(Listens::Mice(mice)) if mice.heard().0 == mice.heard().1);
         if self.mouse.is_some() && !missing && (self.key.is_some() || self.there(false).is_empty() || self.key_asked) {
@@ -1169,7 +1175,8 @@ impl Control {
                     c.button = Some(Listens::Mice(mice));
                 }
                 c.button_error = words(button_error);
-                if mouse.is_some() {
+                if let Some((_, one)) = &mouse {
+                    c.fastest = hold(one).fastest();
                     c.mouse = mouse;
                 }
                 if key.is_some() {

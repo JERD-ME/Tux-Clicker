@@ -175,7 +175,7 @@ impl fmt::Display for Plan {
             f.write_str(if !self.turns.is_single() { ", in turn" } else if self.how == How::Twice { ", double" } else { "" })?;
             match self.interval {
                 0.0 => write!(f, ", as fast as possible")?,
-                seconds => write!(f, ", every {seconds} s")?,
+                seconds => write!(f, ", every {} s", (seconds * 1e6).round() / 1e6)?,
             }
             if self.vary > 0.0 {
                 write!(f, " and up to {} s more or less", self.vary)?;

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
-use super::{Ends, Id};
+use super::{Ends, Id, Pace};
 use super::canvas::{Canvas, Rect};
 use super::dialogs::{Dialog, TOUR, Wish};
 use super::logo::Logo;
@@ -22,7 +22,6 @@ use crate::clicks::{How, Plan};
 use crate::codes::{EXTRA, LEFT, MIDDLE, Mods, RIGHT, SIDE};
 use crate::control::{Control, Switching};
 use crate::desk;
-use crate::finger::LONG;
 use crate::hotkey::{Hold, Hotkey, Press};
 use crate::menu_entry::Entry;
 use crate::settings::{Kept, SharedKept};
@@ -48,11 +47,12 @@ pub const HOLD: [u16; 5] = [LEFT, MIDDLE, RIGHT, SIDE, EXTRA];
 const FARTHEST: u32 = i16::MAX as u32; // pixels that X11 can count
 
 /// The numbers to type: what they are called in the settings, the least, the most, the usual one, and words for screen readers.
-pub const NUMBERS: [(Id, &str, u32, u32, i64, &str); 14] = [
+pub const NUMBERS: [(Id, &str, u32, u32, i64, &str); 16] = [
     (Id::Hours, "hours", 0, 99, 0, later!("Hours")),
     (Id::Minutes, "minutes", 0, 59, 0, later!("Minutes")),
     (Id::Seconds, "seconds", 0, 59, 0, later!("Seconds")),
     (Id::Millis, "milliseconds", 0, 999, 100, later!("Milliseconds")),
+    (Id::Rate, "rate", 1, 99999, 10, later!("Clicks or key presses per second")),
     (Id::Vary, "vary", 0, 60000, 0, later!("Milliseconds that the time may vary")),
     (Id::Count, "count", 1, 9999999, 100, later!("Number of times")),
     (Id::EndHours, "end-hours", 0, 99, 0, later!("Hours until it stops")),
@@ -61,6 +61,7 @@ pub const NUMBERS: [(Id, &str, u32, u32, i64, &str); 14] = [
     (Id::RestAfter, "rest-after", 1, 9999999, 10, later!("Number of times until a pause")),
     (Id::RestSeconds, "rest-seconds", 0, 99999, 5, later!("Seconds of the pause")),
     (Id::RestMillis, "rest-milliseconds", 0, 999, 0, later!("Milliseconds of the pause")),
+    (Id::HoldDelay, "hold-delay", 20, 5000, 50, later!("Milliseconds until a button that is held down clicks")),
     (Id::SpotX, "X", 0, FARTHEST, 0, later!("X of the spot, in pixels")),
     (Id::SpotY, "Y", 0, FARTHEST, 0, later!("Y of the spot, in pixels")),
 ];
@@ -151,7 +152,7 @@ pub struct App {
     pub fields: HashMap<Id, Field>,
     pub profiles: Profiles,
     pub slots: Slots,
-    pub flat_out: bool,
+    pub pace: Pace,
     /// As it was chosen. Not everything can be pressed twice, see how().
     pub how: How,
     pub ends: Ends,
@@ -253,7 +254,7 @@ impl App {
             fields: HashMap::new(),
             profiles: Profiles::load(&Kept::of(&[])),
             slots: Slots::default(),
-            flat_out: false,
+            pace: Pace::Time,
             how: How::Once,
             ends: Ends::Never,
             rests: false,
@@ -337,7 +338,8 @@ impl App {
         self.slots = Slots::load(&kept, &self.hotkeys());
         self.how = if on("held") { How::Held } else if on("double") { How::Twice } else { How::Once };
         self.ends = [Ends::Never, Ends::Count, Ends::Time].into_iter().find(|one| *one as i64 == kept.number("ends", 0)).unwrap_or_default();
-        (self.flat_out, self.rests, self.place) = (on("flat-out"), on("rests"), on("place"));
+        self.pace = if on("flat-out") { Pace::Flood } else if on("by-rate") { Pace::Rate } else { Pace::Time };
+        (self.rests, self.place) = (on("rests"), on("place"));
         self.hold_button = HOLD.into_iter().find(|code| i64::from(*code) == kept.number("hold-button", 0)).unwrap_or(LEFT);
         let when = kept.number("while-down", 0) as u8;
         drop(kept);
@@ -370,9 +372,22 @@ impl App {
         self.fields.get(&id).map_or(0, Field::value)
     }
 
+    /// Whether the clicks come as fast as possible.
+    pub fn flood(&self) -> bool {
+        self.pace == Pace::Flood
+    }
+
     /// Seconds between two clicks, as typed.
     pub fn interval(&self) -> f64 {
+        if self.pace == Pace::Rate {
+            return 1.0 / self.number(Id::Rate).max(1) as f64;
+        }
         self.number(Id::Hours) as f64 * 3600.0 + self.number(Id::Minutes) as f64 * 60.0 + self.number(Id::Seconds) as f64 + self.number(Id::Millis) as f64 / 1000.0
+    }
+
+    /// The shortest time between two clicks that arrives complete.
+    pub fn shortest(&self) -> f64 {
+        self.control.fastest * if self.how() == How::Twice { 2.0 } else { 1.0 }
     }
 
     /// Seconds after which the clicks end, as typed.
@@ -392,7 +407,7 @@ impl App {
 
     /// Whether there can be double clicks: only with a single button, and with a time to keep.
     pub fn can_double(&self) -> bool {
-        !self.flat_out && !self.slots.in_turn && !self.slots.turns().has_key()
+        !self.flood() && !self.slots.in_turn && !self.slots.turns().has_key()
     }
 
     /// How it is pressed, as far as that is possible.
@@ -407,7 +422,7 @@ impl App {
 
     /// Why the plan makes no sense, so that it can't start.
     pub fn missing(&self) -> Option<&'static str> {
-        if self.how() != How::Held && !self.flat_out && self.interval() == 0.0 && self.slots.needs_time() {
+        if self.how() != How::Held && !self.flood() && self.interval() == 0.0 && self.slots.needs_time() {
             Some(later!("The time between two clicks is 0. It has to be at least 1 ms."))
         } else if self.ends() == Ends::Time && self.end_time() == 0.0 {
             Some(later!("The time after which it stops is 0. It has to be at least 1 s."))
@@ -433,7 +448,7 @@ impl App {
         };
         kept.set("while-down", when);
         kept.set("hold-button", self.hold_button);
-        for (name, on) in [("double", self.how == How::Twice), ("held", self.how == How::Held), ("rests", self.rests), ("place", self.place), ("flat-out", self.flat_out)] {
+        for (name, on) in [("double", self.how == How::Twice), ("held", self.how == How::Held), ("rests", self.rests), ("place", self.place), ("flat-out", self.flood()), ("by-rate", self.pace == Pace::Rate)] {
             kept.set(name, on as u8);
         }
         kept.set("ends", self.ends as u8);
@@ -443,6 +458,7 @@ impl App {
         self.shared.keys.store(turns.has_key(), SeqCst);
         self.shared.buttons.store(turns.has_button(), SeqCst);
         (self.control.output, self.control.how) = (turns, self.how());
+        self.control.hold_delay = Duration::from_millis(self.number(Id::HoldDelay).into());
         self.pad.awaited = self.outputs().into_iter().filter(Press::is_key).collect();
         self.dirty = true;
     }
@@ -450,8 +466,8 @@ impl App {
     fn plan(&self, delay: f64) -> Plan {
         let (held, rest) = (self.how() == How::Held, self.number(Id::RestSeconds) as f64 + self.number(Id::RestMillis) as f64 / 1000.0);
         Plan {
-            interval: if self.flat_out { 0.0 } else { self.interval() },
-            vary: if self.flat_out { 0.0 } else { self.number(Id::Vary) as f64 / 1000.0 },
+            interval: if self.flood() { 0.0 } else { self.interval() },
+            vary: if self.flood() { 0.0 } else { self.number(Id::Vary) as f64 / 1000.0 },
             turns: self.slots.turns(),
             how: self.how(),
             count: if self.ends() == Ends::Count { self.number(Id::Count) as u64 } else { 0 },
@@ -667,8 +683,9 @@ impl App {
     /// The hotkey or the mouse button is held down, and the clicks go on as long as it is.
     fn begin_held(&mut self) {
         if self.control.armed() {
-            let first = if self.flat_out || self.how() == How::Held { 0.0 } else { self.interval() - LONG.as_secs_f64() };
-            return self.begin(if self.control.hides() { first.max(LET_GO) } else { 0.0 }, true); // what the user pressed was the first click
+            let every = if self.flood() || self.how() == How::Held { 0.0 } else { self.interval() };
+            let delay = self.control.first_click().map_or(0.0, |lasted| (every - lasted).max(LET_GO));
+            return self.begin(delay, true);
         }
         if !self.control.running() && !self.types_hotkey() && !self.answered_by_hotkey() {
             self.begin(0.0, true);
@@ -972,7 +989,7 @@ impl App {
             Id::Maximize => self.window.maximize(!self.window.filled()),
             Id::Close => self.over = true,
             Id::Page(page) => self.open_page(page),
-            Id::FlatOut => self.flat_out = !self.flat_out,
+            Id::Pace(pace) => self.pace = pace,
             Id::Profile(number) => _ = self.switch_to(number),
             Id::NewProfile => self.ask_for_name(None),
             Id::Rename => self.ask_for_name(Some(self.profiles.now)),
@@ -1105,7 +1122,7 @@ impl App {
             _ => {}
         }
         match id {
-            Id::FlatOut | Id::Button(_) | Id::Sequence | Id::StepUp(_) | Id::StepOut(_) | Id::How(_) | Id::Ends(_) | Id::Rests | Id::Place(_) | Id::When(_) | Id::HoldButton(_) => self.recount(),
+            Id::Pace(_) | Id::Button(_) | Id::Sequence | Id::StepUp(_) | Id::StepOut(_) | Id::How(_) | Id::Ends(_) | Id::Rests | Id::Place(_) | Id::When(_) | Id::HoldButton(_) => self.recount(),
             Id::Language(_) | Id::Size(_) | Id::Sounds => {
                 self.theme.save();
                 self.whole = true;

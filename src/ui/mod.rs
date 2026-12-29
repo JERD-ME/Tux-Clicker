@@ -66,8 +66,9 @@ pub enum Id {
     Minutes,
     Seconds,
     Millis,
+    Rate,
     Vary,
-    FlatOut,
+    Pace(Pace),
     /// A mouse button to press. 0: the key or button that the user chose.
     Button(u16),
     Choose(Target),
@@ -97,6 +98,8 @@ pub enum Id {
     When(u8),
     /// That mouse button.
     HoldButton(u16),
+    /// How long that is down before the clicks begin.
+    HoldDelay,
     Games,
     // the page Test pad
     Pad,
@@ -143,6 +146,18 @@ pub enum Id {
     Name,
 }
 
+/// How it is said how fast the clicks come.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Pace {
+    /// By the time from one to the next.
+    #[default]
+    Time,
+    /// By how many come in a second.
+    Rate,
+    /// As fast as possible.
+    Flood,
+}
+
 /// When the clicks end by themselves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Ends {
@@ -171,6 +186,7 @@ impl Id {
             Id::Profile(_) => 10,
             Id::When(_) => 11,
             Id::HoldButton(_) => 12,
+            Id::Pace(_) => 13,
             _ => return None,
         })
     }

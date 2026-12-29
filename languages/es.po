@@ -588,6 +588,10 @@ msgid "Milliseconds"
 msgstr "Milisegundos"
 
 #: src/ui/app.rs
+msgid "Clicks or key presses per second"
+msgstr "Clics o pulsaciones por segundo"
+
+#: src/ui/app.rs
 msgid "Milliseconds that the time may vary"
 msgstr "Milisegundos que puede variar el tiempo"
 
@@ -618,6 +622,10 @@ msgstr "Segundos de la pausa"
 #: src/ui/app.rs
 msgid "Milliseconds of the pause"
 msgstr "Milisegundos de la pausa"
+
+#: src/ui/app.rs
+msgid "Milliseconds until a button that is held down clicks"
+msgstr "Milisegundos hasta que un botón mantenido hace clic"
 
 #: src/ui/app.rs
 msgid "X of the spot, in pixels"
@@ -1072,8 +1080,20 @@ msgid "It only works in this window so far. \"Read the keyboard too\" below help
 msgstr "Por ahora solo funciona en esta ventana. Ayuda «Leer también el teclado», más abajo, o una tecla de los ajustes de teclado de tu escritorio con este comando: {command}"
 
 #: src/ui/pages.rs
-msgid "Time between two clicks or key presses"
-msgstr "Tiempo entre dos clics o pulsaciones"
+msgid "No more than {n} per second arrive complete here, so it clicks that often."
+msgstr "Aquí no llegan completos más de {n} por segundo, así que hace esa cantidad."
+
+#: src/ui/pages.rs
+msgid "\"As fast as possible\" can do more."
+msgstr "«Lo más rápido posible» puede hacer más."
+
+#: src/ui/pages.rs
+msgid "How fast"
+msgstr "A qué velocidad"
+
+#: src/ui/pages.rs
+msgid "One every"
+msgstr "Uno cada"
 
 #: src/ui/pages.rs
 msgid "h"
@@ -1096,12 +1116,16 @@ msgid "Too short: at least 1 ms."
 msgstr "Demasiado corto: al menos 1 ms."
 
 #: src/ui/pages.rs
-msgid "Vary it by up to"
-msgstr "Variarlo hasta en"
+msgid "Clicks per second:"
+msgstr "Clics por segundo:"
 
 #: src/ui/pages.rs
-msgid "ms, at random"
-msgstr "ms, al azar"
+msgid "Key presses per second:"
+msgstr "Pulsaciones por segundo:"
+
+#: src/ui/pages.rs
+msgid "one every {time} ms"
+msgstr "uno cada {time} ms"
 
 #: src/ui/pages.rs
 msgid "As fast as possible"
@@ -1114,6 +1138,14 @@ msgstr "Lo que se mantiene pulsado no tiene tiempo entre dos pulsaciones."
 #: src/ui/pages.rs
 msgid "As many as the program can take. Many games count only one or two per frame."
 msgstr "Tantos como admita el programa. Muchos juegos cuentan solo uno o dos por fotograma."
+
+#: src/ui/pages.rs
+msgid "Vary it by up to"
+msgstr "Variarlo hasta en"
+
+#: src/ui/pages.rs
+msgid "ms, at random"
+msgstr "ms, al azar"
 
 #: src/ui/pages.rs
 msgid "Left"
@@ -1148,8 +1180,8 @@ msgid "The time is from one press to the next. 0 ms means as fast as possible."
 msgstr "El tiempo va de una pulsación a la siguiente. 0 ms significa lo más rápido posible."
 
 #: src/ui/pages.rs
-msgid "The time is from one press to the next. 0 ms means the time above."
-msgstr "El tiempo va de una pulsación a la siguiente. 0 ms significa el tiempo de arriba."
+msgid "The time is from one press to the next. 0 ms means as set above."
+msgstr "El tiempo va de una pulsación a la siguiente. 0 ms significa lo elegido arriba."
 
 #: src/ui/pages.rs
 msgid "Keys go to the window that is in front, not to the one below the pointer."
@@ -1232,8 +1264,16 @@ msgid "Only while I hold down a mouse button"
 msgstr "Solo mientras mantengo pulsado un botón del ratón"
 
 #: src/ui/pages.rs
-msgid "Start or {key} switches this on and off. While it is on, hold the button down in any window to click. A short press stays an ordinary click."
-msgstr "Iniciar o {key} activa y desactiva esto. Mientras está activado, mantenga pulsado el botón en cualquier ventana para hacer clic. Una pulsación corta sigue siendo un clic normal."
+msgid "Start to click after"
+msgstr "Empezar a hacer clic después de"
+
+#: src/ui/pages.rs
+msgid "Start or {key} switches this on and off. While it is on, hold the button down in any window to click."
+msgstr "Iniciar o {key} activa y desactiva esto. Mientras está activado, mantenga pulsado el botón en cualquier ventana para hacer clic."
+
+#: src/ui/pages.rs
+msgid "A press shorter than that time stays an ordinary click. The shorter the time, the sooner it starts, and the more easily an ordinary click turns into several."
+msgstr "Una pulsación más corta sigue siendo un clic normal. Cuanto más corto es el tiempo, antes empieza, y más fácil es que un clic normal se convierta en varios."
 
 #: src/ui/pages.rs
 msgid "Nothing can be dragged with this button meanwhile, except in this window."

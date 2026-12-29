@@ -10,11 +10,13 @@ pub const MOST: usize = 20;
 pub const LONGEST_NAME: usize = 30; // letters
 
 /// The settings that belong to a profile. The hotkey that starts and stops is the same for all.
-pub const PLAN: [&str; 28] = [
+pub const PLAN: [&str; 31] = [
     "hours",
     "minutes",
     "seconds",
     "milliseconds",
+    "by-rate",
+    "rate",
     "vary",
     "flat-out",
     "button",
@@ -34,6 +36,7 @@ pub const PLAN: [&str; 28] = [
     "rest-milliseconds",
     "while-down",
     "hold-button",
+    "hold-delay",
     "place",
     "X",
     "Y",

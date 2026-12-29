@@ -134,6 +134,14 @@ fn speeds(s: &mut Stage) -> Res<()> {
     let n = count(&got, LEFT).0;
     s.expect(format!("1000 a second: {n} of 2000 arrive, {:.0} a second", speed(&got)), n >= 1900, n); // window managers that look at clicks swallow a few
 
+    // times that are no whole number of milliseconds have to add up
+    for (rate, least, most) in [("7", 28, 29), ("30", 118, 122), ("300", 1140, 1220), ("5000", 3400, 4060)] {
+        s.start(&[("by-rate", "1"), ("rate", rate)])?;
+        let (got, _) = s.run_for(4.0)?;
+        let both = count(&got, LEFT);
+        s.expect(format!("{rate} per second: {} clicks in 4 s", both.0), (least..=most).contains(&both.0) && both.0 == both.1, both);
+    }
+
     s.start(&[("flat-out", "1")])?;
     let (got, stopped) = s.run_for(2.0)?;
     let both = count(&got, LEFT);
