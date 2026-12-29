@@ -12,16 +12,21 @@ use rustix::fs::{Access, access};
 use crate::base::{Halt, Res};
 use crate::clicks::{Mouse, Turns};
 use crate::codes::{LAST_BUTTON, LAST_KEY, LEFT, is_key};
+use crate::devices;
 
 pub const PATH: &str = "/dev/uinput";
 const SET_EVBIT: u32 = 0x4004_5564;
 const SET_KEYBIT: u32 = 0x4004_5565;
 const SET_RELBIT: u32 = 0x4004_5566;
+const SET_ABSBIT: u32 = 0x4004_5567;
+const SET_PROPBIT: u32 = 0x4004_556e;
+const SET_PHYS: u32 = 0x4008_556c;
 const CREATE: u32 = 0x5501;
 const DESTROY: u32 = 0x5502;
-const EV_SYN: u16 = 0;
-const EV_KEY: u16 = 1;
-const EV_REL: u16 = 2;
+pub const EV_SYN: u16 = 0;
+pub const EV_KEY: u16 = 1;
+pub const EV_REL: u16 = 2;
+pub const EV_ABS: u16 = 3;
 /// Most desktops hold back quick clicks of a real mouse, because a worn button can bounce. Their input library (libinput) makes an exception for
 /// emulated mice, which it knows by their names. This has one of those names in it. Without it, about 35 clicks a second arrive at most.
 const NAME: &str = "Tux Clicker (VirtualBox mouse integration)";
@@ -30,7 +35,7 @@ const BOTH: &str = "Tux Clicker mouse with keys (VirtualBox mouse integration)";
 const AXES: [u16; 2] = [0, 1]; // without them it isn't taken for a mouse
 const PACE: f64 = 4000.0; // clicks a second at most. The kernel has room for 32 clicks until the desktop reads them, and drops what is too much
 const KEY_PACE: f64 = 1000.0; // the same for keys, for which it has only half the room
-const SETTLE: Duration = Duration::from_secs(1); // that a desktop may need to notice a new mouse
+pub const SETTLE: Duration = Duration::from_secs(1); // that a desktop may need to notice a new mouse
 
 pub fn allowed() -> bool {
     access(PATH, Access::WRITE_OK).is_ok()
@@ -48,42 +53,87 @@ pub struct VirtualMouse {
     ready: Instant,
 }
 
-struct Device(File);
+/// What a device is called, and what it can do.
+#[derive(Default)]
+pub struct Kind {
+    pub name: String,
+    /// The bus, the vendor, the product and the version.
+    pub ids: [u16; 4],
+    pub keys: Vec<u16>,
+    pub axes: Vec<u16>,
+    /// Axes that say a place, each with its largest and smallest number, and by how much it may be wrong or rest.
+    pub places: Vec<(u16, [i32; 4])>,
+    pub props: Vec<u16>,
+}
+
+pub struct Device(File);
+
+/// Something to make one device with.
+pub fn maker() -> std::io::Result<File> {
+    OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(PATH)
+}
 
 impl Device {
     fn new(name: &str, keys: impl Iterator<Item = u16>, axes: &[u16]) -> Res<Device> {
-        let file = OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(PATH)?;
-        let tell = |request: u32, number: u16| {
-            // SAFETY: these requests take a plain number, and the kernel writes nothing back.
-            let done = unsafe { libc::ioctl(file.as_raw_fd(), request as libc::Ioctl, number as libc::c_int) };
+        Ok(Device::make(maker()?, &Kind { name: name.into(), ids: [6, 0, 0, 1], keys: keys.collect(), axes: axes.to_vec(), ..Kind::default() })?)
+    }
+
+    pub fn make(file: File, kind: &Kind) -> std::io::Result<Device> {
+        let ask = |request: u32, what: usize| {
+            // SAFETY: these requests take a plain number, or the text below, which is still there. The kernel writes nothing back.
+            let done = unsafe { libc::ioctl(file.as_raw_fd(), request as libc::Ioctl, what) };
             if done < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
         };
-        tell(SET_EVBIT, EV_KEY)?;
-        for key in keys {
-            tell(SET_KEYBIT, key)?;
+        let place = std::ffi::CString::new(devices::OURS)?;
+        ask(SET_PHYS, place.as_ptr() as usize)?;
+        let places: Vec<u16> = kind.places.iter().map(|(axis, _)| *axis).collect();
+        for (sort, request, numbers) in [(EV_KEY, SET_KEYBIT, &kind.keys), (EV_REL, SET_RELBIT, &kind.axes), (EV_ABS, SET_ABSBIT, &places)] {
+            if !numbers.is_empty() {
+                ask(SET_EVBIT, sort.into())?;
+            }
+            for number in numbers {
+                ask(request, (*number).into())?;
+            }
         }
-        if !axes.is_empty() {
-            tell(SET_EVBIT, EV_REL)?;
+        for prop in &kind.props {
+            ask(SET_PROPBIT, (*prop).into())?;
         }
-        for axis in axes {
-            tell(SET_RELBIT, *axis)?;
-        }
-        // struct uinput_user_dev, which every kernel understands: the name, bus, vendor, product, version, and no ranges
-        let mut about = name.as_bytes().to_vec();
+        // struct uinput_user_dev, which every kernel understands: the name, bus, vendor, product, version, and four numbers for each of 64 axes
+        let mut about = kind.name.bytes().take(79).collect::<Vec<u8>>();
         about.resize(80, 0);
-        for n in [6u16, 0, 0, 1] {
+        for n in kind.ids {
             about.extend(n.to_ne_bytes());
         }
-        about.resize(80 + 8 + 4 + 4 * 64 * 4, 0);
+        about.extend([0; 4]);
+        for part in 0..4 {
+            let mut all = [0i32; 64];
+            for (axis, numbers) in kind.places.iter().filter(|(axis, _)| *axis < 64) {
+                all[usize::from(*axis)] = numbers[part];
+            }
+            about.extend(all.iter().flat_map(|n| n.to_ne_bytes()));
+        }
         (&file).write_all(&about)?;
-        tell(CREATE, 0)?;
+        ask(CREATE, 0)?;
         Ok(Device(file))
     }
 
-    fn write(&self, data: &[u8]) -> Res<()> {
-        (&self.0).write_all(data)?;
-        Ok(())
+    pub fn write(&self, data: &[u8]) -> std::io::Result<()> {
+        (&self.0).write_all(data)
     }
+
+    /// Ends it, and gives back what it was made with, for another one.
+    pub fn end(self) -> std::io::Result<File> {
+        self.0.try_clone()
+    }
+}
+
+/// An event as the kernel wants it. It sets the time itself.
+pub fn event(kind: u16, code: u16, value: i32) -> [u8; 24] {
+    let mut all = [0; 24];
+    all[16..18].copy_from_slice(&kind.to_ne_bytes());
+    all[18..20].copy_from_slice(&code.to_ne_bytes());
+    all[20..].copy_from_slice(&value.to_ne_bytes());
+    all
 }
 
 impl Drop for Device {
@@ -109,14 +159,7 @@ impl VirtualMouse {
     }
 
     fn press(code: u16, down: bool) -> Vec<u8> {
-        let mut both = vec![];
-        for (kind, code, value) in [(EV_KEY, code, down as i32), (EV_SYN, 0, 0)] {
-            both.extend([0u8; 16]); // the time, which the kernel sets itself
-            both.extend(kind.to_ne_bytes());
-            both.extend(code.to_ne_bytes());
-            both.extend(value.to_ne_bytes());
-        }
-        both
+        [event(EV_KEY, code, down.into()), event(EV_SYN, 0, 0)].concat()
     }
 
     fn wait(&self) {
@@ -144,7 +187,7 @@ impl Mouse for VirtualMouse {
 
     fn button(&mut self, code: u16, down: bool) -> Res<()> {
         self.wait();
-        self.device(code).write(&Self::press(code, down))
+        Ok(self.device(code).write(&Self::press(code, down))?)
     }
 
     fn burst(&mut self, codes: &[u16], halt: &Halt) -> Res<u32> {

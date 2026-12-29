@@ -127,6 +127,18 @@ pub enum Stroke {
     Still,
 }
 
+/// What the user does to have the clicks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Hold {
+    /// They press the hotkey to start them, and once more to stop them.
+    #[default]
+    Never,
+    /// They hold the hotkey down.
+    Key,
+    /// They hold this mouse button down. The hotkey switches that on and off.
+    Button(u16),
+}
+
 /// A key to listen for, and what it is for: 0 for the clicks, or the number of the profile that it switches to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Wanted {

@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering::Relaxed;
 
 use super::{Ends, Id};
-use super::app::{App, NUMBERS};
+use super::app::{App, HOLD, NUMBERS};
 use super::canvas::{Rect, Style, rect};
 use super::dialogs::{Dialog, TOUR, Wish, licenses};
 use super::scene::{Builder, CURVE, Kind, Lines, Look, Mark, Node, Role, Scene, Shape, banner, button, check, column, field, gap, hint, indented, part, radio, row, tag, text, title, word, wrapped};
@@ -14,11 +14,11 @@ use crate::carry::before;
 use crate::clicks::How;
 use crate::codes::{LEFT, MIDDLE, RIGHT};
 use crate::control::Hitch;
-use crate::hotkey::{Hotkey, Press, shown};
+use crate::hotkey::{Hold, Hotkey, Press, button_name, shown};
 use crate::menu_entry::{Entry, quoted};
 use crate::system::{CLICK_WAYS, KEY_WAYS, Way};
 use crate::words::{self, Words, decimal, thousands, tr};
-use crate::{BUILD, VERSION, is_early, logs, updates};
+use crate::{BUILD, VERSION, access, is_early, logs, updates};
 
 pub const EDGE: i32 = 5; // so many pixels at the edges of the window can be pulled
 pub const CORNER: i32 = 14;
@@ -178,6 +178,7 @@ impl App {
             Some(run) if run.at.rests().is_some() => (tr!("Resting").into(), Mark::Busy),
             Some(run) if run.at.plan.how == How::Held => (tr!("Holding down").into(), Mark::Busy),
             Some(run) => (if run.at.plan.turns.has_key() { tr!("Pressing") } else { tr!("Clicking") }.into(), Mark::Busy),
+            None if c.armed() => (tr!("Switched on").into(), Mark::Busy),
             None if c.system.is_none() => (tr!("Looking").into(), Mark::Info),
             None if c.job => (tr!("Waiting for your answer").into(), Mark::Warn),
             None if c.mouse_way().is_none() => (tr!("Not ready yet").into(), Mark::Info),
@@ -185,12 +186,12 @@ impl App {
         };
         let mut line = vec![tag(state, mark)];
         if let Some(new) = &self.news.placed {
-            line.push(button(Id::News, &tr!("Restart into version {new}", new = new), Shape::Tool).on(!c.running()));
+            line.push(button(Id::News, &tr!("Restart into version {new}", new = new), Shape::Tool).on(!c.is_on()));
         } else if self.news.newer.is_some() && self.news.coming.is_none() {
             line.push(button(Id::News, tr!("New version of Tux Clicker"), Shape::Tool));
         }
         // calm as long as nothing runs
-        let pose = if c.running() { 1 + self.down as usize } else { 0 };
+        let pose = if c.is_on() { 1 + self.down as usize } else { 0 };
         row(16, vec![part(Kind::Logo { room, pose }), column(3, vec![banner("Tux Clicker"), hint(about), row(8, line)])])
     }
 
@@ -232,18 +233,23 @@ impl App {
             some_words(&[&tr!("Not set up yet: {what}. Your system asks you before a program may do this.", what = tr(missing)), &c.click_error.to_string()])
         } else if broken {
             some_words(&[&tr!("{key} doesn't start and stop the clicks in other windows yet.", key = c.shown_key()), &self.why()])
+        } else if c.armed() && c.mice().is_some_and(|(there, heard)| heard < there) {
+            return Some(row(6, vec![part(Kind::Notice(tr!("A mouse was plugged in that the app can't read yet. Press Stop and then Start, and the system asks for your password once more.").into()))]));
+        } else if c.while_down() && c.can_do_games() && matches!(c.hitch(), Some(Hitch::Silent | Hitch::OwnKeys | Hitch::OtherKeys)) {
+            let words = tr!("KDE Plasma doesn't tell reliably when {key} is let go: any other key that you let go ends the clicks as well. The app can read the keyboard itself, with your password.", key = c.shown_key());
+            return Some(row(6, vec![part(Kind::Notice(words)), button(Id::Games, tr!("Set up"), Shape::Push).on(!c.job && !c.is_on())]));
         } else {
             return None;
         };
-        if broken && c.running() {
+        if broken && c.is_on() {
             let how = if c.output.has_key() { tr!("To stop, go to this window and press Stop.") } else { tr!("To stop, move the pointer over this window and press Stop.") };
             state = some_words(&[&state, how]);
         }
         let mut inside = vec![part(Kind::Notice(state))];
-        if c.can_use_password() && !c.running() {
+        if c.can_use_password() && !c.is_on() {
             inside.push(button(Id::OtherWay, tr!("Use my password instead"), Shape::Push).on(!c.job));
         }
-        inside.push(button(Id::Allow, tr!("Set up"), Shape::Push).on(!c.job && !c.running()));
+        inside.push(button(Id::Allow, tr!("Set up"), Shape::Push).on(!c.job && !c.is_on()));
         Some(row(6, inside))
     }
 
@@ -278,7 +284,7 @@ impl App {
     /// Says how high it is.
     fn bottom_row(&self, b: &mut Builder, room: Rect) -> i32 {
         let (t, c) = (&self.theme, &self.control);
-        let running = c.running();
+        let running = c.is_on();
         let go = button(Id::Go, if running { tr!("Stop") } else { tr!("Start") }, Shape::Go).on(running || self.missing().is_none() && !c.job);
         let high = b.height(&go, room.w);
         let wide = b.wide(&go, room.w);
@@ -306,6 +312,8 @@ impl App {
         let Some(run) = &c.run else {
             return if self.picking > 0 {
                 tr!("Point at the spot. It is taken in {n} s.", n = format!("{:.0}", self.picking as f64 / 10.0))
+            } else if c.armed() && c.last == 0 {
+                tr!("{button}: hold it down in another window.", button = shown(&button_name(self.hold_button)))
             } else if c.last > 0 {
                 if c.output.has_key() { trn!("{n} press made.", "{n} presses made.", c.last) } else { trn!("{n} click made.", "{n} clicks made.", c.last) }
             } else {
@@ -392,13 +400,16 @@ impl App {
 
     fn clicker(&self) -> Node {
         let c = &self.control;
-        let free = !c.running();
+        let free = !c.is_on();
         let held = self.how() == How::Held;
         let mut body = self.profile_choices();
         body.extend(self.time_choices(free, held));
 
         body.extend([gap(SECTION), title(tr!("What to press"))]);
         body.extend(self.press_choices(free, held));
+
+        body.extend([gap(SECTION), title(tr!("When"))]);
+        body.extend(self.when_choices(free));
 
         body.extend([gap(SECTION), title(tr!("How long"))]);
         body.extend(self.end_choices(free, held));
@@ -429,7 +440,7 @@ impl App {
 
     /// Which one is in use, and what can be done with it.
     fn profile_choices(&self) -> Vec<Node> {
-        let (all, free) = (&self.profiles, !self.control.running());
+        let (all, free) = (&self.profiles, !self.control.is_on());
         let new = button(Id::NewProfile, tr!("New profile"), Shape::Tool).on(free && all.all.len() < profiles::MOST);
         if !all.are_used() {
             return vec![row(8, vec![new, hint(tr!("Keeps all of this page under a name, such as one for each game."))]), gap(SECTION)];
@@ -569,22 +580,56 @@ impl App {
         body
     }
 
+    /// Until they are stopped, or only as long as something is held down.
+    fn when_choices(&self, free: bool) -> Vec<Node> {
+        let (c, now) = (&self.control, self.control.hold());
+        let mut body = vec![radio(Id::When(0), tr!("From Start or the hotkey on, until I stop it"), now == Hold::Never).on(free)];
+        body.push(radio(Id::When(1), tr!("Only while I hold down the hotkey"), now == Hold::Key).on(free));
+        if now == Hold::Key {
+            body.extend(self.hitch().map(|words| indented(hint(words))));
+            if c.hitch().is_some() && c.can_do_games() {
+                body.push(indented(self.read_keyboard(free)));
+            }
+        }
+        body.push(radio(Id::When(2), tr!("Only while I hold down a mouse button"), matches!(now, Hold::Button(_))).on(free));
+        if let Hold::Button(button) = now {
+            let choice = |code: u16| radio(Id::HoldButton(code), &shown(&button_name(code)), code == button).on(free);
+            body.push(indented(part(Kind::Grid(3, HOLD.into_iter().map(choice).collect()))));
+            body.push(indented(hint(self.about_holding(button))));
+        }
+        body
+    }
+
+    /// What to know about holding this mouse button down.
+    fn about_holding(&self, button: u16) -> String {
+        let c = &self.control;
+        let how = tr!("Start or {key} switches this on and off. While it is on, hold the button down in any window to click. A short press stays an ordinary click.", key = c.shown_key());
+        let drag = if c.output.all().any(|code| code == button) { tr!("Nothing can be dragged with this button meanwhile, except in this window.") } else { tr!("The program below the pointer gets the press as well.") };
+        let password = if !c.button_needs_password() {
+            ""
+        } else if access::possible() {
+            tr!("The app has to read your mouse for this. With each start of the app, the system asks once for your password.")
+        } else {
+            tr!("It can't work here so far: the app has to read your mouse for this, and this system has no pkexec, the program that asks for the password.")
+        };
+        some_words(&[&how, drag, password])
+    }
+
+    fn read_keyboard(&self, free: bool) -> Node {
+        row(8, vec![button(Id::Games, tr!("Read the keyboard too"), Shape::Tool).on(free && !self.control.job), hint(tr!("Some windows keep every key for themselves. This hears the hotkey even there, and asks for your password."))])
+    }
+
     fn hotkey_choices(&self, free: bool) -> Vec<Node> {
         let c = &self.control;
-        let (works, down) = (self.key_works(), c.while_down());
+        let works = self.key_works();
         let state = if !works {
             tr!("only works in this window so far.")
-        } else if down {
+        } else if c.while_down() {
             tr!("clicks, whichever window is in front.")
         } else {
             tr!("starts and stops, whichever window is in front.")
         };
         let mut body = vec![row(8, vec![tag(c.shown_key(), if works { Mark::Ok } else { Mark::Warn }), button(Id::ChangeKey, tr!("Change"), Shape::Tool).on(free), word(state)])];
-        body.push(radio(Id::WhileDown(false), tr!("Press it to start, and once more to stop"), !down).on(free));
-        body.push(radio(Id::WhileDown(true), tr!("Clicks only while it is held down"), down).on(free));
-        if down {
-            body.extend(self.hitch().map(|words| indented(hint(words))));
-        }
         let note = some_words(&[&self.why(), &c.hotkey.price()]);
         if !note.is_empty() {
             body.push(hint(note));
@@ -598,7 +643,9 @@ impl App {
             body.push(hint(some_words(&[&tr!("Listening: {ways}.", ways = ways), &times])));
         }
         if c.can_do_games() {
-            body.push(row(8, vec![button(Id::Games, tr!("Read the keyboard too"), Shape::Tool).on(free && !c.job), hint(tr!("Some windows keep every key for themselves. This hears the hotkey even there, and asks for your password."))]));
+            if !(c.while_down() && c.hitch().is_some()) {
+                body.push(self.read_keyboard(free)); // otherwise it is above already
+            }
         } else if c.does_games() && works {
             body.push(hint(tr!("It also works in windows that keep every key for themselves.")));
         }
@@ -701,7 +748,7 @@ impl App {
         body.extend([gap(SECTION), title(tr!("New versions"))]);
         let mut line = vec![button(Id::Check, tr!("Check for updates"), Shape::Push).on(!self.news.asking && self.news.coming.is_none())];
         if self.news.placed.is_some() {
-            line.push(button(Id::Restart, tr!("Restart now"), Shape::Push).on(!self.control.running()));
+            line.push(button(Id::Restart, tr!("Restart now"), Shape::Push).on(!self.control.is_on()));
         }
         if self.news.newer.is_some() {
             if !self.program.is_empty() {
@@ -717,7 +764,7 @@ impl App {
         body.extend(self.app_menu());
 
         body.extend([gap(SECTION), title(tr!("Save and load the settings"))]);
-        let free = !self.carrying && !self.control.running();
+        let free = !self.carrying && !self.control.is_on();
         body.push(row(8, vec![button(Id::Save, tr!("Save the settings to a file"), Shape::Push).on(free), button(Id::Load, tr!("Load settings from a file"), Shape::Push).on(free)]));
         body.push(hint(if self.carried.is_empty() {
             tr!("For another PC, or before you install the system again: the choices on this page, the hotkey, and those of the page Clicker, with all profiles.").into()

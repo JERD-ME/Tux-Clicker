@@ -7,10 +7,12 @@ use std::time::{Duration, Instant};
 use crate::base::{Msg, Post, Res, Trouble, failed, hold};
 use crate::clicks::{Ask, How, Mouse, Plan, Progress, Run, SharedMouse, Turns};
 use crate::codes::Mods;
-use crate::hotkey::{Hotkey, Stroke, Wanted, shown};
+use crate::finger::{Finger, Watch};
+use crate::hotkey::{Hold, Hotkey, Stroke, Wanted, button_name, shown};
 use crate::kde::{Action, KdeKey};
 use crate::keyboards::{self, KeyboardKey};
 use crate::menu_entry;
+use crate::mice::{self, Mice};
 use crate::portal::{PortalKey, PortalMouse};
 use crate::settings::{Kept, SharedKept};
 use crate::system::{System, Way};
@@ -18,9 +20,11 @@ use crate::uinput::VirtualMouse;
 use crate::words::Words;
 use crate::wlr::VirtualPointer;
 use crate::x11::{Ear, Grab, XTest};
+use crate::x11_mice::Button;
 use crate::{access, logs, uinput, x11};
 
 const SETUP: &str = later!("Set-up is needed first.");
+const NO_WAY: &str = later!("No way to click was found on this system. The page System says more.");
 const LATE: Duration = Duration::from_millis(700); // so much later than the first way, another one may tell of the same press
 const REPORT: Duration = Duration::from_secs(5); // between two looks whether the report has changed
 const BESIDE: &str = "kde-key-beside"; // in the settings, while KDE listens for the hotkey with more modifiers than its own
@@ -63,12 +67,12 @@ enum Sure {
     Fully,
 }
 
-/// Where the hotkey is held down just now, for clicks that go on only as long as it is.
+/// Where the hotkey or the mouse button is held down just now, for clicks that go on only as long as it is.
 #[derive(Default)]
 struct Held {
-    /// The clicks do that.
+    /// The clicks go on only while the hotkey is.
     on: bool,
-    /// On which ways it is down. No way: in our own window.
+    /// On which ways it is down. No way: in our own window, or it is a mouse button.
     by: Vec<(Option<Way>, Sure)>,
 }
 
@@ -118,14 +122,17 @@ impl Presses {
         if held.on {
             let change = held.stroke(Some(way), sure, stroke, fresh);
             drop(held);
-            self.change(change, run);
+            self.change(change, run, Some(way));
         } else if let Some(run) = run.filter(|_| fresh) {
             run.halt.set();
         }
     }
 
-    fn change(&self, change: Option<bool>, run: Option<Arc<Progress>>) {
+    fn change(&self, change: Option<bool>, run: Option<Arc<Progress>>, by: Option<Way>) {
         if let Some(down) = change {
+            if let Some(way) = by.filter(|_| !down) {
+                logs::note(&format!("The hotkey was let go, says {}", way.name()));
+            }
             if let Some(run) = run.filter(|_| !down) {
                 run.halt.set();
             }
@@ -133,15 +140,15 @@ impl Presses {
         }
     }
 
-    /// The key is down, or was let go, in our own window, while nothing else hears it.
+    /// The key is down, or was let go, in our own window, while nothing else hears it. The same for the mouse button in any window.
     fn here(&self, stroke: Stroke) {
         let change = hold(&self.held).stroke(None, Sure::Fully, stroke, true);
-        self.change(change, hold(&self.run).clone());
+        self.change(change, hold(&self.run).clone(), None);
     }
 
     fn without(&self, way: Way) {
         let change = hold(&self.held).without(way);
-        self.change(change, hold(&self.run).clone());
+        self.change(change, hold(&self.run).clone(), Some(way));
     }
 }
 
@@ -224,6 +231,12 @@ pub struct Switching {
     pub key: Hotkey,
 }
 
+/// What listens for the mouse button that the clicks go with.
+enum Listens {
+    Mice(Mice),
+    X11(#[allow(dead_code)] Button),
+}
+
 /// What gets in the way of clicks that go on only while the hotkey is held down.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hitch {
@@ -267,6 +280,8 @@ pub struct Control {
     pub key_error: Words,
     /// The key came to our window, although the desktop said that it listens for it.
     pub deaf: bool,
+    /// Why the mice couldn't be read, until that is said.
+    button_error: Words,
     /// Something is looked for or asked for just now.
     pub job: bool,
     /// The hotkey was changed meanwhile, so it has to be set up after that.
@@ -275,6 +290,12 @@ pub struct Control {
     pub asking: bool,
     /// They were asked for the hotkey since the app was opened.
     key_asked: bool,
+    /// What the user holds down for the clicks, if they are to go on only as long as that.
+    hold: Hold,
+    /// What tells of the mouse button. The mice stay open once they are, or each time would need the password.
+    button: Option<Listens>,
+    /// The button that is listened for just now: it is switched on.
+    armed: Option<Watch>,
     /// What gets pressed, keys or mouse buttons, and how.
     pub output: Turns,
     pub how: How,
@@ -285,6 +306,8 @@ pub struct Control {
     pub last: u64,
     blocked: Ask,
     behind: Ask,
+    /// Whether the pointer is over our own window, but not over the test pad.
+    ours: Ask,
     pub hotkey: Hotkey,
     post: Post,
     presses: Arc<Presses>,
@@ -294,6 +317,19 @@ pub struct Control {
 }
 
 type Opened<T> = (Option<T>, Option<Trouble>);
+
+/// What is to be opened: the ways to click and to listen, the best first, and the mice for a button that is held.
+struct Opening {
+    clicks: Vec<Way>,
+    keys: Vec<Way>,
+    mice: bool,
+}
+
+struct AllOpened {
+    mouse: Opened<(Way, SharedMouse)>,
+    key: Opened<Key>,
+    mice: Opened<Mice>,
+}
 
 /// What a thread needs to open the ways to click and to listen. The user may take their time to answer.
 #[derive(Clone)]
@@ -305,6 +341,7 @@ struct Opener {
     desktop: String,
     wayland: bool,
     presses: Arc<Presses>,
+    ours: Ask,
     ask: bool,
 }
 
@@ -323,38 +360,71 @@ impl Opener {
         (None, error)
     }
 
-    fn all(&self, clicks: &[Way], keys: &[Way], password: bool) -> (Opened<(Way, SharedMouse)>, Opened<Key>) {
-        let mut mouse = Self::first(clicks, |way| self.mouse(way));
-        let mut key = Self::first(keys, |way| self.key(way));
+    fn all(&self, what: &Opening, password: bool) -> AllOpened {
         let refused = |e: &Option<Trouble>| matches!(e, Some(Trouble::Refused(_)));
-        let locked_mouse = mouse.0.is_none() && clicks.contains(&Way::Kernel) && !refused(&mouse.1);
-        let locked_key = key.0.is_none() && keys.contains(&Way::Keyboard) && !refused(&key.1);
-        if self.ask && password && (locked_mouse || locked_key) {
-            // one password for both
+        let mut all = AllOpened { mouse: Self::first(&what.clicks, |way| self.mouse(way)), key: Self::first(&what.keys, |way| self.key(way)), mice: (None, None) };
+        let locked_mouse = all.mouse.0.is_none() && what.clicks.contains(&Way::Kernel) && !refused(&all.mouse.1);
+        let locked_key = all.key.0.is_none() && what.keys.contains(&Way::Keyboard) && !refused(&all.key.1);
+        let locked_mice = what.mice && !mice::allowed() && !refused(&all.mouse.1);
+        let asks = self.ask && password && (locked_mouse || locked_key || locked_mice);
+        if asks {
+            // one password for all of them
             let mut files = vec![];
-            if locked_mouse {
+            if locked_mouse || locked_mice {
                 files.push(uinput::PATH.to_string());
             }
             if locked_key {
                 files.extend(keyboards::find());
             }
-            let done = access::borrow(&files, || (locked_mouse.then(|| Self::first(&[Way::Kernel], |way| self.mouse(way))), locked_key.then(|| Self::first(&[Way::Keyboard], |way| self.key(way)))));
-            match done {
-                Ok((new_mouse, new_key)) => {
-                    mouse = new_mouse.unwrap_or(mouse);
-                    key = new_key.unwrap_or(key);
+            if locked_mice {
+                files.extend(mice::find());
+            }
+            let done = access::borrow(&files, || {
+                if locked_mouse {
+                    all.mouse = Self::first(&[Way::Kernel], |way| self.mouse(way));
                 }
-                Err(e) => {
-                    if locked_mouse {
-                        mouse.1 = Some(e.clone());
-                    }
-                    if locked_key {
-                        key.1 = Some(e);
-                    }
+                if locked_key {
+                    all.key = Self::first(&[Way::Keyboard], |way| self.key(way));
+                }
+                if locked_mice {
+                    all.mice = self.mice();
+                }
+            });
+            if let Err(e) = done {
+                if locked_mouse {
+                    all.mouse.1 = Some(e.clone());
+                }
+                if locked_key {
+                    all.key.1 = Some(e.clone());
+                }
+                if locked_mice {
+                    all.mice.1 = Some(e);
                 }
             }
         }
-        (mouse, key)
+        if what.mice && !(asks && locked_mice) {
+            all.mice = self.mice();
+        }
+        all
+    }
+
+    /// What the mouse button does when it is held down, or let go after that.
+    fn finger(&self) -> Finger {
+        let presses = self.presses.clone();
+        Finger::new(self.ours.clone(), move |down| presses.here(if down { Stroke::Down } else { Stroke::Up }))
+    }
+
+    fn mice(&self) -> Opened<Mice> {
+        let (post, other) = (self.presses.post.clone(), self.presses.post.clone());
+        match Mice::open(self.finger(), move |e| post.send(Msg::ButtonFailed(e.into())), move || other.send(Msg::KeyChanged)) {
+            Ok(mice) => (Some(mice), None),
+            Err(e) => (None, Some(e)),
+        }
+    }
+
+    fn button(&self, watch: Watch) -> Res<Button> {
+        let (post, other) = (self.presses.post.clone(), self.presses.post.clone());
+        Button::new(watch, self.finger(), move |e| post.send(Msg::ButtonFailed(e)), move || other.send(Msg::ButtonFailed(Trouble::Failed(later!("The X server is gone.").into()))))
     }
 
     /// What can listen in addition without a question, beside the ways that are there already.
@@ -511,7 +581,8 @@ impl Opener {
 }
 
 impl Control {
-    pub fn new(post: Post, blocked: Ask, behind: Ask) -> Control {
+    /// ours: whether the pointer is over our own window, and not where it wants clicks.
+    pub fn new(post: Post, blocked: Ask, behind: Ask, ours: Ask) -> Control {
         let kept = Kept::open("clicks");
         let hotkey = Hotkey::load(hold(&kept).get("hotkey"));
         Control {
@@ -533,10 +604,14 @@ impl Control {
             click_error: Words::default(),
             key_error: Words::default(),
             deaf: false,
+            button_error: Words::default(),
             job: false,
             anew: false,
             asking: false,
             key_asked: false,
+            hold: Hold::Never,
+            button: None,
+            armed: None,
             output: Turns::new(vec![]),
             how: How::Once,
             run: None,
@@ -544,6 +619,7 @@ impl Control {
             last: 0,
             blocked,
             behind,
+            ours,
             hotkey,
             presses: Arc::new(Presses { post: post.clone(), run: Mutex::new(None), heard: Mutex::default(), held: Mutex::default() }),
             post,
@@ -563,7 +639,7 @@ impl Control {
                 }
                 None => c.click_error = Words::from(later!("This system couldn't be looked at.")),
             }
-            c.set_up(false, false, Box::new(Control::first_start));
+            c.set_up(false, false, false, Box::new(Control::first_start));
         });
     }
 
@@ -571,7 +647,7 @@ impl Control {
     fn first_start(&mut self) {
         let portal = |ways: Vec<Way>, there: bool| !there && ways.first() == Some(&Way::Portal);
         if !self.needs_setup().is_empty() && self.number("asked") == 0 && (portal(self.ways(true), self.mouse.is_some()) || portal(self.ways(false), self.key.is_some())) {
-            self.set_up(true, true, nothing());
+            self.set_up(true, true, false, nothing());
         }
     }
 
@@ -589,7 +665,7 @@ impl Control {
                 c.job = false;
                 then(c, result);
                 if !c.job && std::mem::take(&mut c.anew) {
-                    c.set_up(c.mouse.is_some(), true, nothing()); // whoever just said no to the clicks isn't asked for them again
+                    c.set_up(c.mouse.is_some(), true, false, nothing()); // whoever just said no to the clicks isn't asked for them again
                 }
             })));
         });
@@ -626,7 +702,7 @@ impl Control {
             self.dead.clear();
             self.drop_key();
         }
-        self.set_up(false, false, nothing());
+        self.set_up(false, false, false, nothing());
     }
 
     pub fn set_hotkey(&mut self, key: Hotkey) {
@@ -642,7 +718,7 @@ impl Control {
         if !self.key.as_ref().is_some_and(|one| one.change(&all)) {
             self.drop_key();
             self.anew = self.job;
-            self.set_up(true, true, nothing());
+            self.set_up(true, true, false, nothing());
         }
     }
 
@@ -743,21 +819,120 @@ impl Control {
         self.switches.iter().any(|one| one.what == what && one.by.as_ref().is_ok_and(|key| key.words().is_none_or(|words| !words.is_empty())))
     }
 
-    // ---- clicks that go on only while the hotkey is held down ----
+    // ---- clicks that go on only while something is held down ----
 
-    /// Whether the clicks do that. Those that go on just now end if this changes, or it would no longer be clear what ends them.
-    pub fn set_while_down(&mut self, on: bool) {
-        if self.while_down() != on {
+    /// What the user holds down for the clicks. Those that go on just now end if this changes, or it would no longer be clear what ends them.
+    pub fn set_hold(&mut self, hold_what: Hold) {
+        if self.hold != hold_what {
             self.stop();
-            *hold(&self.presses.held) = Held { on, by: vec![] };
+            self.hold = hold_what;
+            *hold(&self.presses.held) = Held { on: hold_what == Hold::Key, by: vec![] };
         }
     }
 
-    pub fn while_down(&self) -> bool {
-        hold(&self.presses.held).on
+    pub fn hold(&self) -> Hold {
+        self.hold
     }
 
-    /// Whether the hotkey is held down just now, as far as that is known.
+    /// Whether the clicks go on only while the hotkey is held down.
+    pub fn while_down(&self) -> bool {
+        self.hold == Hold::Key
+    }
+
+    /// Whether the clicks begin as soon as the mouse button is held down.
+    pub fn armed(&self) -> bool {
+        self.armed.is_some()
+    }
+
+    /// Whether the button that is held is hidden from the desktop, because the app clicks with the same one. The press of the user is the first click then.
+    pub fn hides(&self) -> bool {
+        self.armed.is_some_and(|watch| watch.hide)
+    }
+
+    /// Whether something goes on, or begins as soon as the mouse button is held down.
+    pub fn is_on(&self) -> bool {
+        self.running() || self.armed()
+    }
+
+    /// How many mice there are, and how many of them are heard. None: it isn't known, or doesn't matter, as on X11.
+    pub fn mice(&self) -> Option<(usize, usize)> {
+        if let Some(Listens::Mice(mice)) = &self.button { Some(mice.heard()) } else { None }
+    }
+
+    /// Whether the system has to be asked for the password before the mouse button can be heard.
+    pub fn button_needs_password(&self) -> bool {
+        matches!(self.hold, Hold::Button(_)) && self.system.as_ref().is_some_and(|s| s.wayland) && self.button.is_none() && !mice::allowed()
+    }
+
+    /// Has the clicks begin as soon as the mouse button is held down, until stop().
+    pub fn arm(&mut self) {
+        let Hold::Button(button) = self.hold else { return };
+        if self.is_on() || self.job {
+            return;
+        }
+        if self.there(true).is_empty() {
+            self.failures.push(NO_WAY.into());
+            return;
+        }
+        let watch = Watch { button, hide: self.output.all().any(|code| code == button) };
+        let wayland = self.system.as_ref().is_some_and(|s| s.wayland);
+        let missing = wayland && !matches!(&self.button, Some(Listens::Mice(mice)) if mice.heard().0 == mice.heard().1);
+        if self.mouse.is_some() && !missing && (self.key.is_some() || self.there(false).is_empty() || self.key_asked) {
+            self.arm_now(watch);
+            return;
+        }
+        // the hotkey now too, or the first press of the button would have to wait for that
+        self.key_asked = true;
+        let polite = self.mouse.is_some() && !missing && self.chosen(false) != Some(Way::Keyboard);
+        self.set_up(true, polite, missing, Box::new(move |c| {
+            let error = std::mem::take(&mut c.button_error);
+            if c.mouse.is_none() {
+                c.failures.push(if c.click_error.is_empty() { SETUP.into() } else { c.click_error.clone() });
+            } else if !error.is_empty() {
+                c.failures.push(error);
+            } else {
+                c.arm_now(watch);
+            }
+        }));
+    }
+
+    fn arm_now(&mut self, watch: Watch) {
+        if self.system.as_ref().is_some_and(|s| !s.wayland) {
+            match self.opener(false).button(watch) {
+                Ok(button) => self.button = Some(Listens::X11(button)),
+                Err(e) => return self.failures.push(e.words()),
+            }
+        } else if let Some(Listens::Mice(mice)) = &self.button {
+            mice.watch(Some(watch));
+        } else {
+            return;
+        }
+        self.last = 0;
+        self.armed = Some(watch);
+        let heard = self.mice().map(|(there, heard)| format!(", read from {heard} of {there} mice")).unwrap_or_default();
+        logs::note(&format!("Switched on: clicks while the {} is held down{heard}", button_name(watch.button).to_lowercase()));
+    }
+
+    fn disarm(&mut self) {
+        if self.armed.take().is_some() {
+            match &self.button {
+                Some(Listens::Mice(mice)) => mice.watch(None),
+                _ => self.button = None,
+            }
+            hold(&self.presses.held).by.clear();
+            logs::note("Switched off");
+        }
+    }
+
+    /// The mouse button is held down, and can't be used.
+    pub fn button_failed(&mut self, e: Trouble) {
+        if self.armed() {
+            self.stop();
+            self.failures.push(say!("The mouse button that you hold can't be used here: {e}", e = e));
+        }
+    }
+
+    /// Whether the hotkey or the mouse button is held down just now, as far as that is known.
     pub fn is_down(&self) -> bool {
         !hold(&self.presses.held).by.is_empty()
     }
@@ -842,14 +1017,14 @@ impl Control {
         if self.key.is_none() && self.ways(false).is_empty() {
             self.dead.clear();
         }
-        self.set_up(true, false, nothing());
+        self.set_up(true, false, false, nothing());
     }
 
     pub fn use_password(&mut self) {
         hold(&self.kept).set("key-way", Way::Keyboard.id());
         self.dead.clear();
         self.drop_key();
-        self.set_up(true, false, nothing());
+        self.set_up(true, false, false, nothing());
     }
 
     pub fn do_games(&mut self) {
@@ -920,7 +1095,7 @@ impl Control {
         self.deaf = true;
         self.dead.extend(self.key_way());
         if self.chosen(false).is_none() {
-            self.set_up(false, false, nothing());
+            self.set_up(false, false, false, nothing());
         }
     }
 
@@ -956,11 +1131,12 @@ impl Control {
     fn opener(&self, ask: bool) -> Opener {
         let desktop = self.system.as_ref().map(|s| s.desktop.clone()).unwrap_or_default();
         let wayland = self.system.as_ref().is_some_and(|s| s.wayland);
-        Opener { kept: self.kept.clone(), hotkey: self.hotkey.clone(), switching: self.switching.clone(), output: self.output.clone(), desktop, wayland, presses: self.presses.clone(), ask }
+        Opener { kept: self.kept.clone(), hotkey: self.hotkey.clone(), switching: self.switching.clone(), output: self.output.clone(), desktop, wayland, presses: self.presses.clone(), ours: self.ours.clone(), ask }
     }
 
     /// Opens the ways to click and to listen. ask: the desktop or the system may put a question to the user for it. polite: but not for a password.
-    fn set_up(&mut self, ask: bool, polite: bool, then: Then) {
+    /// mice: these as well, for a button that is held.
+    fn set_up(&mut self, ask: bool, polite: bool, mice: bool, then: Then) {
         if self.job {
             return;
         }
@@ -975,19 +1151,24 @@ impl Control {
         }
         self.asking = ask;
         let (opener, looked, hotkey) = (self.opener(ask), !keys.is_empty(), self.hotkey.clone());
+        let what = Opening { clicks, keys, mice };
         let there: Vec<Way> = self.key.iter().chain(&self.more).map(|k| k.way).collect();
         let open = move || {
-            let (mouse, key) = opener.all(&clicks, &keys, !polite);
-            let there: Vec<Way> = there.into_iter().chain(key.0.iter().map(|k| k.way)).collect();
-            (mouse, key, opener.more(&there))
+            let all = opener.all(&what, !polite);
+            let there: Vec<Way> = there.into_iter().chain(all.key.0.iter().map(|k| k.way)).collect();
+            (all, opener.more(&there))
         };
         self.work(open, move |c, result| {
             c.asking = false;
-            if let Some(((mouse, click_error), (mut key, key_error), mut more)) = result {
+            if let Some((AllOpened { mouse: (mouse, click_error), key: (mut key, key_error), mice: (mice, button_error) }, mut more)) = result {
                 let all = c.wanted();
                 key = key.filter(|one| one.change(&all) || c.hotkey == hotkey);
                 more.retain(|one| one.change(&all) || c.hotkey == hotkey);
                 let words = |e: Option<Trouble>| e.map(Trouble::words).unwrap_or_default();
+                if let Some(mice) = mice {
+                    c.button = Some(Listens::Mice(mice));
+                }
+                c.button_error = words(button_error);
                 if mouse.is_some() {
                     c.mouse = mouse;
                 }
@@ -1037,7 +1218,7 @@ impl Control {
     /// A way that was lost is tried again after a while, without a question.
     pub fn clock(&mut self) {
         if !self.job && self.again.is_some_and(|then| then <= Instant::now()) {
-            self.set_up(false, false, Box::new(|c| {
+            self.set_up(false, false, false, Box::new(|c| {
                 if c.key.is_none() {
                     c.try_again();
                 }
@@ -1103,13 +1284,13 @@ impl Control {
         self.run.is_some()
     }
 
-    /// while_down: only as long as the hotkey is held down.
+    /// while_down: only as long as the hotkey or the mouse button is held down.
     pub fn start(&mut self, plan: Plan, while_down: bool) {
         if self.running() || self.job || while_down && !self.is_down() {
             return;
         }
         if self.there(true).is_empty() {
-            self.failures.push(later!("No way to click was found on this system. The page System says more.").into());
+            self.failures.push(NO_WAY.into());
             return;
         }
         if self.mouse.as_ref().is_some_and(|(_, m)| !hold(m).prepare(&plan.turns)) {
@@ -1126,7 +1307,7 @@ impl Control {
                     c.failures.push(if c.click_error.is_empty() { SETUP.into() } else { c.click_error.clone() });
                 }
             };
-            self.set_up(true, polite, Box::new(then));
+            self.set_up(true, polite, false, Box::new(then));
             return;
         }
         if let Some(why) = self.unwise(&plan, while_down) {
@@ -1144,6 +1325,9 @@ impl Control {
 
     /// Why this can't be done with the ways that listen now, if that is so. Whatever is started has to end by the hotkey.
     fn unwise(&self, plan: &Plan, while_down: bool) -> Option<Words> {
+        if self.armed() {
+            return None; // it ends when the mouse button is let go
+        }
         if plan.spot.is_some() && !self.listens() {
             return Some(later!("Clicking at a fixed spot takes the pointer away from you, so it needs a working hotkey to stop it.").into());
         }
@@ -1194,7 +1378,14 @@ impl Control {
         hold(&self.kept).forget(BESIDE);
     }
 
+    /// Ends everything, also the listening for the mouse button.
     pub fn stop(&mut self) {
+        self.disarm();
+        self.end_clicks();
+    }
+
+    /// Ends the clicks. With the next time that the mouse button is held down, they begin again.
+    pub fn end_clicks(&mut self) {
         if let Some(run) = &mut self.run {
             let (over, id) = (run.stop(), run.at.id);
             self.run_over(id, Words::default());
@@ -1212,6 +1403,7 @@ impl Control {
         self.last = if run.at.plan.how == How::Held { 0 } else { run.at.made() };
         logs::note(&format!("Clicks end: {} in {:.1} s{}", run.at.made(), run.at.lasted(), if error.is_empty() { String::new() } else { format!(". {}", error.english()) }));
         if !error.is_empty() {
+            self.disarm();
             self.drop_mouse(); // such as a permission that was taken back
             self.click_error = error.clone();
             self.failures.push(error);
@@ -1220,6 +1412,7 @@ impl Control {
 
     pub fn close(&mut self) {
         self.stop();
+        self.button = None;
         self.keep_report(true);
         self.more.clear();
         self.switches.clear();

@@ -13,7 +13,9 @@ mod clicks;
 mod codes;
 mod control;
 mod desk;
+mod devices;
 mod ei;
+mod finger;
 mod hotkey;
 mod image;
 mod instance;
@@ -21,6 +23,7 @@ mod kde;
 mod keyboards;
 mod logs;
 mod menu_entry;
+mod mice;
 mod portal;
 mod renew;
 mod settings;
@@ -32,6 +35,7 @@ mod updates;
 mod wire;
 mod wlr;
 mod x11;
+mod x11_mice;
 
 /// When this file was built. It tells one file of the app from another, and is never shown.
 pub const BUILD: &str = match option_env!("SOURCE_DATE_EPOCH") {

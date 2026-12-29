@@ -166,7 +166,7 @@ impl X11 {
         Ok(())
     }
 
-    /// What is on a key. The first four are: the first layout, without and with Shift, and the second one.
+    /// What is on a key. The first four are: the first layout, without and with Shift, and the second one. The next four are the same with AltGr.
     fn sign(&self, key: u8, column: usize) -> u32 {
         if column >= self.signs_each {
             return 0;
@@ -179,13 +179,16 @@ impl X11 {
         let state = u16::from(e.state);
         let group = if state >> 13 & 3 != 0 && self.sign(e.detail, 2) != 0 { 2 } else { 0 };
         let sign = self.sign(e.detail, group);
-        let shifted = match self.sign(e.detail, group + 1) {
-            0 => sign,
+        let third = if state & 128 != 0 && self.sign(e.detail, group + 4) != 0 { 4 } else { 0 };
+        let plain = self.sign(e.detail, group + third);
+        let shifted = match self.sign(e.detail, group + third + 1) {
+            0 => plain,
             other => other,
         };
         let pad = (0xff80..=0xffbd).contains(&shifted);
         let shift = state & 1 != 0;
-        let typed = if if pad { shift != (state & 16 != 0) } else { shift } { shifted } else { sign };
+        let typed = if if pad { shift != (state & 16 != 0) } else { shift } { shifted } else { plain };
+        let letter = Keysym(typed).char().map(|letter| if state & 2 != 0 { other_case(letter) } else { letter });
         let mut mods = Mods(0);
         for (one, bit) in [(SHIFT, 1), (CTRL, 4), (ALT, 8), (SUPER, 64)] {
             mods = mods.with(one, state & bit != 0);
@@ -193,7 +196,7 @@ impl X11 {
         let (byte, bit) = (e.detail as usize / 8, 1 << (e.detail % 8));
         let again = down && self.down[byte] & bit != 0;
         self.down[byte] = if down { self.down[byte] | bit } else { self.down[byte] & !bit };
-        Some(Key { code, sign: Keysym(sign), letter: Keysym(typed).char(), mods, down, again })
+        Some(Key { code, sign: Keysym(sign), letter, mods, down, again })
     }
 
     fn event(&mut self, event: X, out: &mut Vec<Event>) -> Res<()> {
@@ -306,6 +309,15 @@ impl X11 {
         while !out.len().is_multiple_of(4) {
             out.push(0);
         }
+    }
+}
+
+/// What Caps Lock makes of a letter.
+fn other_case(letter: char) -> char {
+    let (mut large, mut small) = (letter.to_uppercase(), letter.to_lowercase());
+    match (large.next(), large.next(), small.next(), small.next()) {
+        (Some(large), None, Some(small), None) => if letter == large { small } else { large },
+        _ => letter,
     }
 }
 
@@ -443,6 +455,11 @@ impl Window for X11 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caps_lock_changes_letters_and_nothing_else() {
+        assert_eq!("aZłÉß1é€".chars().map(other_case).collect::<String>(), "AzŁéß1É€");
+    }
 
     #[test]
     fn colors_are_as_bright_on_every_screen() {
